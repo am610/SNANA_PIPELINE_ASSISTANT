@@ -59,4 +59,4 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"snana_assistant.data" = ["*.yaml", "*.json"]
+"snana_assistant.data" = ["*.yaml", "*.json", "notes/*.md"]
