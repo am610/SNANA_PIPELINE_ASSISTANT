@@ -107,16 +107,17 @@ Reply with exactly these two blocks and nothing else:
 ...cleaned markdown, or empty...
 </note>
 <entries>
-...YAML list or empty...
+...JSON array or empty...
 </entries>
 
 Fill <entries> ONLY if asked to extract entries AND the section describes a concrete failure mode with
-an observable symptom, a cause and a fix. Use this schema, one list item per distinct failure mode:
-- id: short-kebab-case-id
-  symptom: what the user observes (exact error text where given)
-  cause: root cause as stated in the notes
-  fix: the concrete fix or workaround as stated in the notes
-  scope: universal | slurm | perlmutter
+an observable symptom, a cause and a fix. Write a JSON array (valid JSON, strings escaped), one object
+per distinct failure mode, with exactly these keys:
+  "id": short-kebab-case-id
+  "symptom": what the user observes (exact error text where given)
+  "cause": root cause as stated in the notes
+  "fix": the concrete fix or workaround as stated in the notes
+  "scope": "universal" | "slurm" | "perlmutter"
 The entries must obey the same removal rules as the note."""
 
 
@@ -216,8 +217,11 @@ def call_llm(name: str, text: str, want_entries: bool) -> dict:
             entries = []
             if want_entries and ents and ents.group(1).strip():
                 raw = ents.group(1).strip()
-                raw = re.sub(r"^```(?:yaml)?\s*|\s*```$", "", raw)
-                parsed = yaml.safe_load(raw)
+                raw = re.sub(r"^```(?:json|yaml)?\s*|\s*```$", "", raw)
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError:
+                    parsed = yaml.safe_load(raw)  # entries cached before the JSON prompt
                 if isinstance(parsed, dict):
                     parsed = [parsed]
                 entries = [e for e in (parsed or []) if isinstance(e, dict)]
@@ -379,7 +383,9 @@ def main() -> int:
         kept.append(ent)
         added += 1
     with open(ENTRIES_PATH, "w") as f:
-        yaml.safe_dump(kept, f, sort_keys=False, allow_unicode=True, width=88)
+        # Same settings as KnowledgeBase.promote and knowledge/sync_new_issues.py, so
+        # hand curated entries round trip byte for byte and diffs stay small.
+        yaml.safe_dump(kept, f, sort_keys=False, default_flow_style=False)
 
     summary = [
         f"* Source files: {len(files)}; sections: {len(plan)}; new LLM calls this run: {len(todo)} (model `{MODEL}`)",
