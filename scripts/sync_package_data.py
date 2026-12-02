@@ -28,6 +28,7 @@ SRC_DIR = REPO_ROOT / "knowledge"
 DEST_DIR = REPO_ROOT / "src" / "snana_assistant" / "data"
 
 DATA_FILES = ["entries.yaml", "manual_chunks.json"]
+NOTES_SUBDIR = "notes"
 
 
 def main() -> int:
@@ -67,6 +68,31 @@ def main() -> int:
             else:
                 shutil.copy2(src, dest)
                 print(f"synced     {name} -> {dest.relative_to(REPO_ROOT)}")
+
+    # Mirror knowledge/notes/*.md (written by scripts/ingest_claude_knowledge.py).
+    notes_src, notes_dest = SRC_DIR / NOTES_SUBDIR, DEST_DIR / NOTES_SUBDIR
+    src_names = {p.name for p in notes_src.glob("*.md")} if notes_src.is_dir() else set()
+    dest_names = {p.name for p in notes_dest.glob("*.md")} if notes_dest.is_dir() else set()
+    for name in sorted(src_names | dest_names):
+        src, dest = notes_src / name, notes_dest / name
+        label = f"{NOTES_SUBDIR}/{name}"
+        if name not in src_names:
+            if args.check:
+                print(f"STALE {label}: packaged copy has no source in knowledge/", file=sys.stderr)
+                exit_code = 1
+            else:
+                dest.unlink()
+                print(f"removed    {label}")
+            continue
+        in_sync = dest.exists() and filecmp.cmp(src, dest, shallow=False)
+        if args.check:
+            if not in_sync:
+                print(f"STALE {label}: run `python scripts/sync_package_data.py` and commit.", file=sys.stderr)
+                exit_code = 1
+        elif not in_sync:
+            notes_dest.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            print(f"synced     {label}")
 
     return exit_code
 

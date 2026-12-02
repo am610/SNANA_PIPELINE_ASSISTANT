@@ -310,12 +310,24 @@ def search_knowledge(query: str, kb: KnowledgeBase) -> str:
     return "\n\n".join(e.as_context_block() for e in results)
 
 
+BUNDLED_NOTES_DIR = Path(__file__).resolve().parent / "data" / "notes"
+if not BUNDLED_NOTES_DIR.exists():
+    BUNDLED_NOTES_DIR = Path(__file__).resolve().parents[2] / "knowledge" / "notes"
+
+
 def search_gotchas(query: str, gotchas_dir: str | None = None, window: int = 10) -> str:
-    """Search the user's custom gotchas and SNANA knowledge files (~/.claude/snana-knowledge/*.md)."""
+    """Search the user's custom gotchas and SNANA knowledge files (~/.claude/snana-knowledge/*.md).
+
+    If no directory is given and the user has no local notes folder, fall back to the
+    maintainer's cleaned notes bundled with the package (knowledge/notes/, written by
+    scripts/ingest_claude_knowledge.py)."""
+    explicit = bool(gotchas_dir)
     if not gotchas_dir:
         gotchas_dir = os.environ.get("SNANA_GOTCHAS_DIR") or "~/.claude/snana-knowledge"
-        
+
     base_path = Path(gotchas_dir).expanduser()
+    if not base_path.exists() and not explicit and BUNDLED_NOTES_DIR.is_dir():
+        base_path = BUNDLED_NOTES_DIR
     if not base_path.exists():
         return (
             f"Gotchas directory not found. Checked path: {gotchas_dir}.\n"
