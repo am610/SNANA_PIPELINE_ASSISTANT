@@ -69,3 +69,19 @@ Structure substantive diagnostic findings according to this contract (see `refer
 ```
 
 For detailed safety boundaries and tool limits, consult `references/safety-and-scope.md`.
+
+## Knowledge Sources and How the Knowledge Grows
+
+The assistant inherits the maintainer's SNANA knowledge base. Use both sources on every diagnosis:
+
+1. **Curated entries** (`entries.yaml`, beside this file): query with `search_knowledge`.
+2. **Live SNANA notes** (`~/.claude/snana-knowledge/*.md`, when that folder exists on the machine): query with `search_gotchas`. `gotchas.md` there is the newest source; it is ahead of `entries.yaml` between two syncs. Without that folder the packaged copy in `knowledge/notes/` is used.
+
+When the diagnostic tools are not available in the session (no tool server configured), do the same checks by hand and stay read only: `squeue` and `sacct` for the scheduler, `diff` of the source file against the staged copy, `tail` of the logs, and a text search of `entries.yaml`, of `~/.claude/snana-knowledge/gotchas.md` and of the SNANA manual.
+
+After a diagnosis is confirmed by evidence, teach it back:
+
+* Write the failure mode into `~/.claude/snana-knowledge/gotchas.md` as symptom, cause, fix, and the date and run where it was verified. Do this for lessons learned in any SNANA work session, not only in diagnostic sessions.
+* Do not edit `entries.yaml` by hand for this. The periodic sync (`scripts/auto_knowledge_pr.sh` in the assistant repository) reads the notes, removes private material, adds the failure modes as `status: unverified` entries and opens one pull request for the maintainer to review. Entries are promoted with `snana-assistant promote <id>`.
+* If the sync has not run for more than about ten days, say so to the user.
+

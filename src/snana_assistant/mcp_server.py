@@ -58,12 +58,12 @@ def search_knowledge(
 
     Args:
         query: Symptom, error message, log fragment, or diagnostic term to search.
-        scope: Optional scope filter: 'universal', 'slurm', or 'perlmutter'.
+        scope: Optional scope filter: 'universal', 'slurm', 'perlmutter' or 'delta'.
         top_k: Maximum number of ranked entries to return (default 5, max 15).
     """
     kb = get_kb()
     top_k = max(1, min(int(top_k), 15))
-    scopes = (scope,) if scope in ("universal", "slurm", "perlmutter") else ("universal", "slurm", "perlmutter")
+    scopes = (scope,) if scope in ("universal", "slurm", "perlmutter", "delta") else ("universal", "slurm", "perlmutter", "delta")
 
     scored_entries = kb.search_scored(query, scopes=scopes, top_k=top_k)
     if not scored_entries:
