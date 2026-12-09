@@ -13,7 +13,7 @@ Each entry:
 - `fix` — concrete remediation steps
 - `scope` — `universal` (true regardless of cluster/scheduler) / `slurm` (true on any
   Slurm cluster, not Perlmutter-specific) / `perlmutter` (NERSC-specific paths or
-  quirks)
+  quirks) / `delta` (NCSA Delta specific paths or quirks)
 - `status` — `verified` (confirmed against a real incident) / `unverified` (reported,
   not yet confirmed)
 - `source` — where this came from

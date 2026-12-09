@@ -27,7 +27,7 @@ class Entry:
     symptom: str
     cause: str
     fix: str
-    scope: str  # universal | slurm | perlmutter
+    scope: str  # universal | slurm | perlmutter | delta
     status: str  # verified | unverified
     source: str
 
@@ -51,11 +51,11 @@ class KnowledgeBase:
             raw = yaml.safe_load(f)
         return cls(entries=[Entry(**e) for e in raw])
 
-    def search(self, query: str, scopes: tuple[str, ...] = ("universal", "slurm", "perlmutter"), top_k: int = 5) -> list[Entry]:
+    def search(self, query: str, scopes: tuple[str, ...] = ("universal", "slurm", "perlmutter", "delta"), top_k: int = 5) -> list[Entry]:
         """Lexical search using BM25 ranking (pure Python, Phase 1.7)."""
         return [e for _, e in self.search_scored(query, scopes, top_k)]
 
-    def search_scored(self, query: str, scopes: tuple[str, ...] = ("universal", "slurm", "perlmutter"), top_k: int = 5) -> list[tuple[float, "Entry"]]:
+    def search_scored(self, query: str, scopes: tuple[str, ...] = ("universal", "slurm", "perlmutter", "delta"), top_k: int = 5) -> list[tuple[float, "Entry"]]:
         """Same BM25 ranking as `search()`, but returns (score, Entry) pairs.
 
         Factored out so callers that need the raw score (e.g. `dedup_report.py`,
@@ -145,7 +145,7 @@ class KnowledgeBase:
         scored_entries.sort(key=lambda pair: pair[0], reverse=True)
         return scored_entries[:top_k]
 
-    def all_as_context(self, scopes: tuple[str, ...] = ("universal", "slurm", "perlmutter")) -> str:
+    def all_as_context(self, scopes: tuple[str, ...] = ("universal", "slurm", "perlmutter", "delta")) -> str:
         blocks = [e.as_context_block() for e in self.entries if e.scope in scopes]
         return "\n\n".join(blocks)
 

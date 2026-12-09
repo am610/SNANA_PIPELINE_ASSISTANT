@@ -4,7 +4,8 @@
 Sources (private, on the maintainer's machine):
   * every ``*.md`` file in ``$SNANA_KNOWLEDGE_DIR`` (default ``~/.claude/snana-knowledge``)
   * the Claude Code skill files listed in ``$SNANA_SKILL_FILES`` (colon separated;
-    default: the ``snana`` and ``pipeline-debug`` skills in ``~/.claude-pro/skills``)
+    default: the ``snana`` and ``pipeline-debug`` skills in ``~/.claude-pro/skills``,
+    or in ``~/.claude/skills`` when the first folder does not hold them)
 
 Outputs (public, committed through a reviewed pull request):
   * ``knowledge/notes/<name>.md``: a cleaned copy of every source file, which
@@ -56,9 +57,14 @@ PROMPT_VERSION = "1"  # bump to invalidate the cache when the prompt changes
 
 HOME = Path.home()
 KNOWLEDGE_DIR = Path(os.environ.get("SNANA_KNOWLEDGE_DIR", HOME / ".claude" / "snana-knowledge")).expanduser()
+# The skills live in ~/.claude-pro/skills on Perlmutter and in ~/.claude/skills on Delta.
+_SKILLS_ROOT = next(
+    (r for r in (HOME / ".claude-pro" / "skills", HOME / ".claude" / "skills") if (r / "snana" / "SKILL.md").is_file()),
+    HOME / ".claude-pro" / "skills",
+)
 DEFAULT_SKILLS = [
-    HOME / ".claude-pro" / "skills" / "snana" / "SKILL.md",
-    HOME / ".claude-pro" / "skills" / "pipeline-debug" / "SKILL.md",
+    _SKILLS_ROOT / "snana" / "SKILL.md",
+    _SKILLS_ROOT / "pipeline-debug" / "SKILL.md",
 ]
 CACHE_DIR = Path(os.environ.get("SYNC_CACHE_DIR", HOME / ".cache" / "snana-assistant-sync")).expanduser()
 SCRUB_TERMS_FILE = Path(
@@ -80,7 +86,10 @@ SECRET_PATTERNS = [
 ]
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 EMAIL_ALLOW = {"git@github.com", "noreply@anthropic.com"}
-SITE_PATH_RE = re.compile(r"(?<![\w$])/(?:global|pscratch|tmp/claude)[^\s`'\")\]>,;]*")
+# NERSC roots, then NCSA Delta roots (/projects/, /work/hdd/, /work/nvme/, /u/).
+SITE_PATH_RE = re.compile(
+    r"(?<![\w$])/(?:global|pscratch|tmp/claude|projects/|work/(?:hdd|nvme)/|u/)[^\s`'\")\]>,;]*"
+)
 
 SYSTEM_PROMPT = """You prepare private research notes for publication in a PUBLIC open source repository
 (an SNANA/Pippin pipeline diagnosis assistant). You receive one section of a markdown notes file.
@@ -117,7 +126,7 @@ per distinct failure mode, with exactly these keys:
   "symptom": what the user observes (exact error text where given)
   "cause": root cause as stated in the notes
   "fix": the concrete fix or workaround as stated in the notes
-  "scope": "universal" | "slurm" | "perlmutter"
+  "scope": "universal" | "slurm" | "perlmutter" | "delta"
 The entries must obey the same removal rules as the note."""
 
 
@@ -351,7 +360,7 @@ def main() -> int:
                     withheld.append(f"{name}.md section {i} entry: failed safety check")
                     continue
                 ent["id"] = re.sub(r"[^a-z0-9-]+", "-", ent["id"].lower()).strip("-")
-                if ent["scope"] not in ("universal", "slurm", "perlmutter"):
+                if ent["scope"] not in ("universal", "slurm", "perlmutter", "delta"):
                     ent["scope"] = "universal"
                 ent["status"] = "unverified"
                 ent["source"] = f"{GENERATED_SOURCE_PREFIX}{name}.md (auto ingested {res.get('first_seen', '')})"

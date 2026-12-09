@@ -36,7 +36,7 @@ Please summarize this issue into the following YAML schema fields:
   symptom: a concise description of what the user sees (error log text, crash location, observable behavior)
   cause: the root cause of the error or bug
   fix: the concrete fix or workaround
-  scope: universal | slurm | perlmutter
+  scope: universal | slurm | perlmutter | delta
   status: unverified
   source: "GitHub Issue #{number}"
 
