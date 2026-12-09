@@ -36,8 +36,8 @@ dependencies = ["pyyaml>=6.0"]
 anthropic = ["anthropic>=0.125.0"]
 openai = ["openai>=1.0"]
 gemini = ["google-genai"]
-mcp = ["mcp>=1.0.0"]
-all = ["anthropic>=0.125.0", "openai>=1.0", "google-genai", "mcp>=1.0.0"]
+mcp = ["mcp>=1.0.0,<2"]
+all = ["anthropic>=0.125.0", "openai>=1.0", "google-genai", "mcp>=1.0.0,<2"]
 
 [project.urls]
 Homepage = "https://github.com/am610/SNANA_PIPELINE_ASSISTANT"
