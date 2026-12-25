@@ -2015,3 +2015,1924 @@
   scope: universal
   status: unverified
   source: 'GitHub Issue #1689'
+- id: stale-busy-merge-lock-hang
+  symptom: Resubmitted LCFIT job does no fitting; LOG shows `Wait for ['BUSY_MERGE_CPUXXXX.LOCK']
+    to clear` repeated for hours, then `CANCELLED ... DUE TO TIME LIMIT`.
+  cause: A merge crash or kill left a stale `BUSY_MERGE_CPU*.LOCK` file in `output/`.
+    The resubmitted job's CMD calls `--merge` after each fit, and the merge driver
+    waits indefinitely for the stale lock to clear, so the job uses its entire walltime
+    waiting.
+  fix: Before resubmitting any RERUN batch, always run `rm -f output/BUSY_MERGE_CPU*.LOCK`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-missing-fitopt-fitres-after-merge-abort
+  symptom: '`FATAL ERROR ABORT: Missing expected PIP_...-00XX/FITOPTYYY.FITRES` in
+    the merge LOG'
+  cause: A merge attempt aborted mid-way (e.g. stale lock, truncated FITRES, or allocation
+    kill). The merge driver marked the version/FITOPT as DONE in MERGE.LOG but never
+    wrote the final FITOPTXXX.FITRES into the version output directory. On the next
+    merge pass the file is found missing and the merge aborts.
+  fix: Check that the raw FITRES.TEXT in SPLIT_JOBS_LCFIT/ is intact (`grep -c '^SN:'
+    <VERSION>_FITOPTYYY_SPLIT001.FITRES.TEXT`). If intact, cd to SPLIT_JOBS_LCFIT/,
+    concatenate the `<PREFIX>_FITOPTYYY*FITRES.TEXT` files into a temp file, keep
+    only the first VARNAMES line with `awk '!/^VARNAMES/ || ++n <= 1'`, and copy the
+    result to `../PIP_...-00XX/FITOPTYYY.FITRES`. Then truncate the FATAL ERROR from
+    MERGE.LOG, delete ALL.DONE, and run MERGE_LAST.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: merge-last-timestamp-mismatch
+  symptom: Manual `submit_batch_jobs.py --MERGE_LAST -t T --cpunum N` aborts with
+    `Time stamp mis-match`.
+  cause: The value passed to `-t` does not match `TIME_STAMP_NSEC` in `output/SUBMIT.INFO`,
+    e.g. a timestamp taken from a RERUN job's CMD instead of the original submission.
+  fix: Read the timestamp first with `grep TIME_STAMP_NSEC output/SUBMIT.INFO` and
+    pass that value to `-t`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-hash-mismatch-wipes-lcfit-output
+  symptom: After relaunching Pippin (e.g. `pippin.sh -i 1`) on a run whose LCFIT stage
+    had completed (even partially), all completed fit output was wiped and everything
+    was resubmitted from scratch (90+ hours of compute lost).
+  cause: Pippin checks hashes on relaunch. Any mismatch (e.g. the NML was modified
+    to change walltime) makes Pippin wipe the output directory and re-submit everything.
+  fix: Before running any `pippin.sh` command when an LCFIT stage has completed (even
+    partially), back up the version output directories (`PIP_*/`), `MERGE.LOG` and
+    `ALL.DONE` from `2_LCFIT/<TASK>/output` to a backup directory (e.g. with `cp -r`).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-hash-txt-manual-edit-wipes-stage
+  symptom: After manually writing a hash to hash.txt (e.g. after editing the NML walltime),
+    Pippin sees a hash mismatch, wipes the output directory of a completed stage (e.g.
+    90h of LCFIT fits) and re-submits all jobs (~67) from scratch.
+  cause: Pippin computes the hash from the NML it freshly generates from the YAML,
+    not from the on-disk NML. A hash of a modified on-disk NML (e.g. 20h walltime)
+    never matches the freshly generated NML (e.g. 12h default walltime). hash_old.txt
+    is also wrong if the NML was modified.
+  fix: Never touch hash.txt. To skip completed stages use the `-i N` flag (`-i 1`
+    skips SIM only; `-i 2` skips SIM + LCFIT), choosing N so that the completed stage
+    is covered.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-photoz-walltime-too-short
+  symptom: '`DUE TO TIME LIMIT` in `CPU*_JOBLIST.LOG` for photo-z LCFIT jobs. LSST-only
+    (ugrizy) fits complete in time, but Euclid (ugrizyYJH) data fits and large biascor
+    fits time out (e.g. 87/525 data splits and 49/50 biascor splits timed out in EUCLID_LSST_DDF_V4_PHOTOZ).'
+  cause: Photo-z fitting (`DOFIT_PHOTOZ=T`) runs a 5-parameter MINUIT minimization
+    per SN versus 4-parameter for spec-z, making it ~2x slower. ugrizyYJH data fits
+    need ~15-16h (vs 12h for spec-z with the same FITOPTs); biascor with 150k SNe/split
+    needs ~20h.
+  fix: 'Set `BATCH_WALLTIME: ''20:00:00''` for data (ugrizyYJH + 21 FITOPTs) and `BATCH_WALLTIME:
+    ''24:00:00''` for biascor (150k SNe/split). The LSST-only data task can stay at
+    12h.'
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-merge-blocked-by-old-cancel-logs
+  symptom: '`submit_batch_jobs.py --merge` prints `Found FATAL key from slurm -->
+    stop all jobs` and exits with `ABORT` before doing anything.'
+  cause: The merge driver greps all `CPU*_JOBLIST*.LOG` files for the keywords "CANCEL"
+    and "error". Old LOG files left by a previous run that contain Slurm cancellation
+    messages trigger the abort.
+  fix: 'In the `SPLIT_JOBS_LCFIT/` directory, rename the old LOG files: `for f in
+    CPU*_JOBLIST*.LOG; do mv "$f" "${f%.LOG}.LOG.bak"; done`. The merge driver then
+    starts cleanly and can re-evaluate which splits need re-running.'
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: merge-log-jobs-killed-yaml-error
+  symptom: '`--merge` crashes with `yaml.scanner.ScannerError: while scanning a simple
+    key ... !!! JOBS KILLED at ...` when reading output/MERGE.LOG'
+  cause: On a fatal error the merge driver appends `!!! JOBS KILLED at ... !!!` as
+    plain text to the end of output/MERGE.LOG. On the next `--merge`, `read_merge_file`
+    runs `yaml.safe_load` on the whole file and fails on the non-YAML text.
+  fix: 'Find the line number N with `grep -n "JOBS KILLED" output/MERGE.LOG`, then
+    truncate the file before it: `head -n $((N-1)) output/MERGE.LOG > /tmp/merge.tmp
+    && mv /tmp/merge.tmp output/MERGE.LOG`. Also delete `output/ALL.DONE` and `output/BUSY_MERGE_CPU*.LOCK`
+    before retrying `--merge`.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-partial-oom-shared-nodes
+  symptom: Some LCFIT batch jobs are OOM-killed mid-run (Slurm reports OUT_OF_ME,
+    MaxRSS ~70-80 GB) despite --mem-per-cpu=128GB, while other jobs in the same submission
+    succeed. CPU*.DONE files exist but SPLIT*.YAML is missing, and FITRES is either
+    absent or only partially filled (10-90% of expected rows).
+  cause: Node-level memory pressure from other jobs sharing the node, not a per-job
+    limit problem. The snlc_fit.exe subprocess is killed by Slurm OOM but the parent
+    bash wrapper continues and still writes the DONE file, so DONE exists even though
+    the fit is incomplete.
+  fix: 'Detect incomplete splits with: for f in SPLIT*.DONE; do [ -f "${f%.DONE}.YAML"
+    ] || echo "NO-YAML: $f"; done. Re-submit the failed splits manually with more
+    memory (192 GB, and 252 GB for splits that OOM again), using SBATCH scripts modeled
+    on the original CPU*.CMD files and including the final `--merge -t TIMESTAMP --cpunum
+    N` call. Re-check after each rerun, since merge passes can reveal further incomplete
+    splits.'
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-all-done-fail-blocks-merge
+  symptom: After re-running failed LCFIT splits, --merge calls exit in ~1 second without
+    updating MERGE.LOG; MERGE.LOG stays stale and the FAIL state is never updated
+    to DONE/SUCCESS.
+  cause: Once ALL.DONE is written as FAIL, the merge driver sees the job as already
+    done and short-circuits. The merge pass also only processes new DONE files and
+    does not re-process already-FAIL states.
+  fix: Delete ALL.DONE before re-running the splits so the merge driver re-evaluates.
+    The re-runs automatically call --merge when finished, which updates FAIL to DONE
+    once all 4 SPLIT*.YAML for a version exist and eventually writes ALL.DONE=SUCCESS.
+    A merge pass can also be triggered manually with `submit_batch_jobs.py NML --merge
+    -t TS --cpunum 0`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: biascor-oom-cfitsio-tmpfs
+  symptom: 'snlc_fit.exe gets `Killed` at `RD_SNFITSIO_PREP` for a large biascor sim;
+    no SPLIT*.YAML files; merge driver crashes with `UnboundLocalError: yaml_info`;
+    LOG shows `Slurm: Detected 1 oom_kill event`.'
+  cause: 'BATCH_INFO too small gives `JOBSPLIT 1 1`, so each job reads all events
+    in one version (80k events/job is too large). Deeper cause: CFITSIO decompresses
+    `PHOT.FITS.gz` into `$TMPDIR`, which on Perlmutter compute nodes is RAM-backed
+    tmpfs (`/tmp`), so a 12.6 GB compressed file can expand to 25-50 GB of RAM and
+    counts against the job memory limit regardless of BATCH_MEM.'
+  fix: 'Use a custom SBATCH template that exports TMPDIR and CFITSIO_TMPDIR to a scratch-disk
+    directory (and mkdir -p it) before the job runs; keep BATCH_INFO: 200 (4 splits,
+    about 20k events/job; rule of thumb <= 20k events/job); BATCH_MEM: 8GB is then
+    sufficient. Raising memory alone (32GB) was not enough.'
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: c11-bs20-genpdf-salt2x1-abort
+  symptom: 'Simulation aborts at "Begin Generating Lightcurves" with `getRan_genPDF:
+    Found 0 PDF options for parName=''SALT2x1''`; all 25 splits fail instantly with
+    0 SNe generated.'
+  cause: 'With `GENMAG_SMEAR_MODELNAME: C11`, SNANA calls getRan_genPDF for SALT2x1
+    at the first SN generation. If neither GENPDF_FILE nor an AsymGauss x1 definition
+    (GENPEAK/GENSIGMA/GENRANGE_SALT2x1) is provided, it aborts immediately. The G10
+    case avoids this because it uses GENPDF_FILE + GENPDF_OPTMASK: 1 with x1 defined
+    in the GENPDF.'
+  fix: 'Add an x1 AsymGauss to the BS20 base .input file (Scolnic+2016 G10 high-z
+    values; BS20 only modifies color/beta, not x1): GENPEAK_SALT2x1: 0.973; GENSIGMA_SALT2x1:
+    1.472 0.222 (bifurcated sigmas); GENRANGE_SALT2x1: -3.0 2.0.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-lcfit-opts-ignored-namelist
+  symptom: "LCFIT runs as if an OPTS key was never set, e.g. `OPTS: FILTLIST_FIT:\
+    \ ugrizy` is silently ignored and both chains use ugrizyYJH, giving identical\
+    \ results (\u03C3(w)=0.0241 in both)."
+  cause: 'OPTS keys in a Pippin LCFIT task are injected into the CONFIG YAML block
+    (before #END_YAML), not into the Fortran &SNLCINP/&FITINP namelist. SNANA reads
+    only the namelist; the CONFIG block is Pippin bookkeeping.'
+  fix: 'Create a separate base NML file with the desired value hardcoded in the namelist
+    block (e.g. LCFIT_LSST.NML with FILTLIST_FIT = ''ugrizy'' in &FITINP) and point
+    BASE: to it. Use OPTS only for CONFIG-level keys Pippin reads (e.g. BATCH_INFO,
+    BATCH_WALLTIME); for NML parameters use a dedicated base NML file or FITOPTS.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: genversion-exceeds-72-char-limit
+  symptom: 'On every LCFIT split of all affected tasks: `FATAL ERROR ABORT called
+    by PREP_VERSION_PHOTOMETRY: Invalid string len for VERSION ... VERSION is either
+    blank, or exceeds 72 chars`. The SIM stage is unaffected.'
+  cause: Pippin builds GENVERSION as `PIP_<yml-filename-uppercase>_<internal-task-name>[-000N]`.
+    A long yml filename (e.g. after appending a suffix like `_vband`) plus long internal
+    task keys pushes the string over SNANA's hard MXCHAR_VERSION=72 limit.
+  fix: Shorten the yml filename, not the internal task keys (other YAML blocks may
+    reference them via MASK/DATA/SIMFILE_BIASCOR) and not the Inputs/*.input or *.NML
+    filenames. Check the length with `python3 -c "print(len('PIP_' + yml_basename.upper()
+    + '_' + longest_task_name + '-0001'))"` and compare to 72. In the verified case
+    a 74-char string became 70 after dropping "EXACT" from the yml name, and the relaunch
+    was clean.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-lcfit-biascor-duplicate-sim-job-name
+  symptom: One biascor LCFIT task runs, while the other submits .BATCH files but its
+    jobs get cascade-cancelled and it ends in WAIT state with 0 events.
+  cause: Pippin generates NML filenames from the SIM version name (FIT_{PIPELINE}_{SIM_NAME}.nml).
+    Two LCFIT tasks referencing the same SIM (e.g. both with MASK EUCLID_BIASCOR_Ia)
+    produce identical NML names and therefore the same Slurm job name, so Pippin cannot
+    distinguish them in squeue.
+  fix: Use ONE biascor LCFIT task with two FITOPTs (key `FITOPTS:`, plural, e.g. `-
+    /no_euclid/ FILTLIST_FIT ugrizy`) and have both BBC chains reference that LCFIT
+    task. Alternatively use separate SIM stages with different names.
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: snlc-fit-minuit-infinite-loop-biascor
+  symptom: FAIL_MODE UNKNOWN in FAIL_SUMMARY.LOG; split LOG truncated mid-fit after
+    "Done Reading CID XXXXX"; the same splits fail on every retry attempt.
+  cause: Some SNe in large biascor simulations make MINUIT loop indefinitely (never
+    converge), so splits containing them hang forever.
+  fix: Find the hanging SN as the last "Done Reading CID XXXXX" in `tail -5` of the
+    failing split LOG. Add `SNCID_IGNORE = cid1, cid2` to the `&SNLCINP` block of
+    the LCFIT NML. These CIDs exist only in the biascor sim, not the data sim, so
+    adding them to the base NML is safe.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: git-dubious-ownership
+  symptom: Git reports a "dubious ownership" error on a repository.
+  cause: Git refuses to operate on a repository whose owner differs from the current
+    user.
+  fix: Run `git config --global --add safe.directory <path>` for the affected repository
+    path.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: sndata-root-unset
+  symptom: SNANA executables fail because the SNANA data directory cannot be found.
+  cause: '`$SNDATA_ROOT` is not set. It must point to the ~2GB public data from Zenodo,
+    which is normally set by the SNANA environment setup script.'
+  fix: Source the SNANA environment setup script before running SNANA executables,
+    and make sure `$SNDATA_ROOT` points to the Zenodo data.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: simlib-missing-end-libid-hang
+  symptom: Sim jobs hang after "Found Max dN/dz * wgt = X at z = Y" at 'Begin Generating
+    Lightcurves'; no SN is ever generated (0 SNe after hours, infinite loop).
+  cause: 'A custom SIMLIB built in Python is missing the `END_LIBID: N` terminator
+    after each LIBID block.'
+  fix: 'Make sure each LIBID block ends with `END_LIBID: N` before the next `LIBID:`
+    header. Check with `grep -c "^END_LIBID:" your.simlib`; the count must equal NLIBID.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: hostlib-zgen-exceeds-zmax
+  symptom: SNANA simulation ABORTs with `Invalid ZGEN(Helio,CMB)=1.500xxx` / `HOSTLIB
+    z-range is 0.01 to 1.5000`
+  cause: 'With `HOSTLIB_DZTOL: 0.003 0.050 0.0`, the host search extends up to GENRANGE_REDSHIFT_max
+    + 0.050. If this is capped at HOSTLIB_z_max, floating point gives z = z_max +
+    epsilon, which triggers the ABORT. The constraint is GENRANGE_REDSHIFT_max + DZTOL_loose
+    < HOSTLIB_z_max.'
+  fix: "Lower GENRANGE_REDSHIFT_max so that GENRANGE_REDSHIFT_max + DZTOL_loose <\
+    \ HOSTLIB_z_max. With HOSTLIB_z_max=1.500 and DZTOL_loose=0.050, set GENRANGE_REDSHIFT_max\
+    \ \u2264 1.440, e.g. `GENRANGE_REDSHIFT: 0.014 1.440` in `sn_ia_salt2_g10.input`\
+    \ and `sn_ia_salt2_bs20.input`."
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: byosed-interp2d-removed-scipy-1-14
+  symptom: 'BYOSED crash: `NotImplementedError: interp2d has been removed in SciPy
+    1.14.0` (in `src/gensed_BYOSED.py`)'
+  cause: "`scipy.interpolate.interp2d` was removed in SciPy 1.14, and the environment\
+    \ now uses SciPy \u22651.14."
+  fix: 'In `src/gensed_BYOSED.py`, import `RegularGridInterpolator` instead of `interp2d`.
+    Line 134: replace `interp2d(self.phase, self.wave, self.flux.T, kind=''linear'',
+    bounds_error=True)` with `RegularGridInterpolator((self.phase, self.wave), self.flux,
+    method=''linear'', bounds_error=True)`. Line 268: replace `self.sedInterp(trest,
+    self.wave).flatten()` with `self.sedInterp(np.column_stack([np.full(len(self.wave),
+    trest), self.wave]))`. Fixed in `new_branch_1` on `github.com/RickKessler/SNANA`
+    (2026-03-25).'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-lsst-v-lambda-range-outside-sed
+  symptom: 'LCFIT ABORT: `LSST-V lambda range is outside defined SED range` for high-z
+    SNe when the fit filter list includes V (e.g. `ugrizyVYJH`)'
+  cause: "The Euclid VIS band (V) has a blue edge ~4360 \xC5 (0.1%-transmission edge\
+    \ 4380 \xC5). At z>0.97 (more precisely ~1.19 by 4380/2000\u22121) the rest-frame\
+    \ blue edge falls below 2000 \xC5, the actual SED data floor for SALT3.P22-NIR.\
+    \ `checkLamRange_SEDMODEL` checks the full filter edge-to-edge range and aborts.\
+    \ `RESTLAMBDA_FITRANGE` does not help because it only clips epoch centroids/effective\
+    \ wavelengths, not filter edges. (`SALT3.INFO` RESTLAMBDA_RANGE 2800\u201317000\
+    \ is the recommended fit range, a different limit from the 2000 \xC5 SED data\
+    \ floor.)"
+  fix: Drop V from `FILTLIST_FIT` (use `ugrizyYJH` instead of `ugrizyVYJH`); VIS overlaps
+    LSST i+z+y and adds no independent NIR constraint. If V is needed (e.g. to match
+    Bailey+2022's filter set), cap `CUTWIN_REDSHIFT` below the abort threshold instead;
+    0.97 was a safe conservative cap that did not abort, and the computed threshold
+    is ~1.19 (verify from an abort log at a known z).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-could-not-find-version-sndata-root
+  symptom: '`submit_batch_jobs.sh` (LCFIT) fails with "could not find VERSION" for
+    Euclid simulation versions'
+  cause: '`SNDATA_ROOT` points to the shared path, but Euclid SIM versions are only
+    registered in `MY_SNDATA_ROOT/SIM/PATH_SNDATA_SIM.LIST`.'
+  fix: Run `export SNDATA_ROOT=<user area>/MY_SNDATA_ROOT` inline before calling `submit_batch_jobs.sh`
+    for Euclid jobs. Do not set it permanently in the shell startup file, because
+    that breaks other SNANA work; the shared `SNDATA_ROOT` is correct for everything
+    else.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-invalid-multiple-versions-duplicate-path-list
+  symptom: '`submit_batch_jobs.sh` (LCFIT) fails with "Invalid multiple VERSIONs /
+    Found 2 X directories"'
+  cause: '`PATH_SNDATA_SIM.LIST` has duplicate path entries'
+  fix: Edit `MY_SNDATA_ROOT/SIM/PATH_SNDATA_SIM.LIST` to remove the duplicates (one
+    path per line)
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-append-table-varlist-needs-hbook-root
+  symptom: 'submit_batch_jobs.sh (LCFIT) fails with: APPEND_TABLE_VARLIST found but
+    could not find HBOOK or ROOT'
+  cause: APPEND_TABLE_VARLIST in the CONFIG block requires HBOOK or ROOT output format;
+    TEXT-only output (SNTABLE_LIST = 'FITRES(text:key)') doesn't support it.
+  fix: Remove APPEND_TABLE_VARLIST from the CONFIG block. SIM truth columns (SIM_x1,
+    SIM_c, etc.) will then not be in FITRES; get them from the DUMP file instead.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: lcfit-opt-sncid-list-indexerror
+  symptom: "`submit_batch_jobs.sh` (LCFIT) fails with `TypeError` or `IndexError:\
+    \ list index out of range` in `submit_prog_base.py:542` (`node_list[icpu]`); seen\
+    \ with many FITOPTs (\u226514, e.g. 20)."
+  cause: '`FLAG_USE_SAME_EVENTS: N` in the FITOPT yml makes Pippin (`snana_fit.py:191`)
+    set `OPT_SNCID_LIST: N` in the NML CONFIG block, which crashes in the current
+    SNANA version.'
+  fix: Remove `FLAG_USE_SAME_EVENTS` from the FITOPT yml. FITOPTs will then fit slightly
+    different event sets, but overlap is >99% for large samples. Verified on EUCLID_LSST_DDF_V1
+    LCFIT with 20 FITOPTs.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: submit-batch-jobs-outdir-filenotfound
+  symptom: '`FileNotFoundError` when `submit_batch_jobs.sh` creates the OUTDIR'
+  cause: '`submit_batch_jobs.sh` uses `os.mkdir()`, which requires the parent directory
+    to already exist'
+  fix: Create the parent directory first with `mkdir -p <parent dir>/` before calling
+    `submit_batch_jobs.sh`
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-sim-base-input-missing-required-keys
+  symptom: Pippin SIM aborts with "required key GENFILTERS/GENRANGE_PEAKMJD/SOLID_ANGLE
+    missing in <base>.input" even though the keys are set in the Pippin YAML
+  cause: The submit_prog_sim.py pre-flight check validates the BASE input file before
+    Pippin injects YAML overrides, so the three keys must exist in the base file.
+  fix: Add stub values for GENFILTERS (e.g. ugrizyYJH), GENRANGE_PEAKMJD (e.g. 60536
+    62159, taken from the SIMLIB DOCUMENTATION header PARAMS MINMJD/MAXMJD lines)
+    and SOLID_ANGLE (e.g. 0.0091) to the base .input file; the Pippin YAML values
+    will override them as needed.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: genpdf-missing-salt2-params
+  symptom: 'Pippin SIM stage aborts with `getRan_genPDF: Found 0 PDF options for parName=''SALT2c''`
+    (or SALT2ALPHA, SALT2BETA). Parameters fail one at a time, so fixing one reveals
+    the next. May only appear for large sims (e.g. 100k SNe) and not small ones (e.g.
+    5k).'
+  cause: 'With `GENPDF_FILE` + `GENPDF_OPTMASK: 1`, SNANA routes ALL SALT2 parameters
+    through `getRan_genPDF`. If the GENPDF file only defines SALT2x1 (e.g. `S3G10_GENPDF.DAT`),
+    SALT2c, SALT2ALPHA and SALT2BETA have no PDF entry, causing an ABORT for each.'
+  fix: 'Add AsymGauss entries for SALT2c, SALT2ALPHA and SALT2BETA to the base `.input`
+    file: GENPEAK_SALT2c -0.054, GENSIGMA_SALT2c 0.043 0.101, GENRANGE_SALT2c -0.300
+    0.500; GENPEAK_SALT2ALPHA 0.14, GENSIGMA_SALT2ALPHA 0.0 0.0, GENRANGE_SALT2ALPHA
+    0.0 0.5; GENPEAK_SALT2BETA 3.1, GENSIGMA_SALT2BETA 0.0 0.0, GENRANGE_SALT2BETA
+    1.0 6.0. These are standard G10 values (c from Scolnic+2016, alpha=0.14, beta=3.1
+    Tripp); GENSIGMA=0 gives a delta function (no per-SN scatter).'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-biascor-unresolved-merge-tasks
+  symptom: 'Pippin BIASCOR config check fails with "Unable to resolve merge X from
+    list of merge_tasks. There are valid options: []"'
+  cause: BIASCOR requires Merger tasks created by the MERGE stage. Without AGGREGATION
+    and MERGE stages in the YAML, merge_tasks is empty.
+  fix: Add minimal AGGREGATION (`AGG:`) and MERGE (`MERGE:`) stages to the YAML, even
+    for Ia-only pipelines with no classifier. No CLASSIFICATION stage is needed; Aggregator/Merger
+    work with zero classifiers. After adding them the config check passes and the
+    full task graph resolves.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: bbc-sigint-biascor-std-lt-avg-muerr
+  symptom: 'BBC ABORT: `Cannot compute sigint because STD < AVG_MUERR` (in `init_sigInt_biasCor_SNRCUT`)'
+  cause: SALT2mu auto-computes a biascor-level sigint from the biascor simulation.
+    If the Hubble residual STD is smaller than the average measurement error (common
+    with small/fast-run samples), the auto-computation aborts.
+  fix: Add `sigmb_biascor=0.1` to the BBC input; if `INPUTS.sigint_biasCor >= 0` the
+    function skips auto-computation and uses the fixed value. `sigint_fix=X` is NOT
+    the fix for this, since it only controls data-level sigint convergence. For fast/validation
+    runs set both `sigint_fix=0.1` (data-level, prevents the data STD<AVG_MUERR abort)
+    and `sigmb_biascor=0.1` (biascor-level). For full science runs remove both and
+    let sigint float (needs enough SNe per z-bin, ~10k+ data events).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: wfit-no-matches-for-wildcard
+  symptom: WFIT aborts with `Found no matches for wildcard <label>`
+  cause: '`WEIGHT_AVG` in the Pippin YAML uses partial string matching against CREATE_COV
+    output subdirectory names, and the label matches no directory. With `RANSEED_CHANGE:
+    N` in BBC, CREATE_COV output dirs are named `{COVMATOPT}_{BBC_label}_OUTPUT_BBCFIT-XXXX`,
+    so the SIM version name (e.g. `EUCLID_G10`) does not appear in them.'
+  fix: Set `WEIGHT_AVG` to a label matching `OUTPUT_BBCFIT`, e.g. `EUCLID_COV_BBC_OUTPUT_BBCFIT`,
+    which matches all 25 splits. Also fix the cached YAML in `PIPPIN_OUTPUT/<name>/`
+    and the generated `8_COSMOFIT/.../NAME.INPUT` file.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-output-personal-scratch-purged
+  symptom: Pippin output stored under a personal scratch PIPPIN_OUTPUT path disappears
+    after some time; ongoing jobs that used the old personal path break when relaunched
+    with the default path
+  cause: Personal scratch is auto-purged after 30 days, and overriding PIPPIN_OUTPUT
+    in ~/.bashrc.ext points Pippin at that purgeable location
+  fix: Do not override PIPPIN_OUTPUT in ~/.bashrc.ext; use the shared default set
+    by setup_td.sh. To relaunch an ongoing job that used the old personal path, set
+    PIPPIN_OUTPUT inline for that command only, e.g. `PIPPIN_OUTPUT=<personal scratch>/PIPPIN_OUTPUT
+    pippin.sh yml -i 5 -s 6`.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: replay-failed-batch-split-interactively
+  symptom: Light-curve fit jobs submitted via `submit_batch_jobs.sh` fail and are
+    listed in `<OUTDIR>/SPLIT_JOBS_LCFIT/FAIL_SUMMARY.LOG`; iterating on a fix through
+    Slurm is slow.
+  cause: A fit split aborts (e.g. `FATAL ERROR ABORT` from `snlc_fit.exe`) because
+    of a problem in the INPUT file; each fix attempt otherwise requires a full batch
+    resubmission.
+  fix: Replay one split interactively without Slurm. Take the `FAIL_REPEAT_SCRIPT`
+    CMD file named in FAIL_SUMMARY.LOG (it calls `snlc_fit.exe` directly), copy it
+    to `TEST_<name>.sh`, change `JOBSPLIT 1 10` to `JOBSPLIT 1 100` (about 1% of events)
+    and `TEXTFILE_PREFIX` to `TEST_<name>`. Edit the local copy of the INPUT file
+    in `SPLIT_JOBS_LCFIT/`, run `bash TEST_<name>.sh >& TEST_<name>.LOG` and `tail
+    -30 TEST_<name>.LOG`. Success is `Number of events FITTED = NNN` with no `FATAL
+    ERROR ABORT`. Then apply the fix to the canonical INPUT file and resubmit the
+    full batch with a new OUTDIR.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: biascor-hostgal-snsep-tolerance
+  symptom: 'Pippin SIM (BIASCOR) splits fail randomly with `check_SNDATA_HOSTGAL_SNSEP:
+    SNSEP_dif=X > tol=0.150`; data sims rarely hit it, but large biascor sims (~2M
+    events) do.'
+  cause: "With a HOSTLIB containing Sersic columns (n0_Sersic, a0_Sersic, b0_Sersic,\
+    \ a_rot; NPROF > 0), the check recomputes SN-host separation every 19th CID. SORT_SNHOST_byDDLR\
+    \ in sntools_host.c uses a flat-sky approximation (RA_SHIFT *= cosDEC_GAL/cosDEC_SN)\
+    \ to shift galaxy coords; for large separations (~358 arcsec, 0.13\xB0 RA offset\
+    \ at Dec\u2248-46\xB0) this gives ~0.23 arcsec error, above the hardcoded 0.15\
+    \ arcsec tolerance in snlc_sim.c."
+  fix: Set HOSTLIB_MSKOPT bit 8 (SN2GAL_RADEC, +8) so DOSHIFT_GALCOORDS=false and
+    SNe sit at galaxy centers (SNSEP=0). Data sim MSKOPT stays 258; biascor becomes
+    266. Use a separate biascor input file with MSKOPT 266 and point the biascor BASE
+    in the Pippin YAML at it; do not modify the data input file, as that changes Pippin's
+    hash and forces a full data re-run. Placing SNe at galaxy centers is acceptable
+    for biascor since BBC uses only SN photometry.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: biascor-sn2gal-radec-needs-opt-mwebv
+  symptom: 'All biascor sim splits abort within seconds of starting, right after ''Begin
+    Generating Lightcurves'', with `checkAbort_HOSTLIB: Cannot transfer SN coords
+    to Gal coords without specifying MWEBV model (OPT_MWEBV>1)`'
+  cause: HOSTLIB_MSKOPT bit 8 (SN2GAL_RADEC) places SNe at galaxy centers, so SNANA
+    must look up MWEBV at the galaxy RA/Dec from a dust map. That requires OPT_MWEBV
+    > 1 (SFD). If OPT_MWEBV is unset it defaults to 1 (SIMLIB header value) and SNANA
+    aborts. The data sim (MSKOPT 258, no SN2GAL_RADEC) does not trigger the check.
+  fix: 'Add `OPT_MWEBV: 3` (SFD98+Schlafly2011) to the biascor .input file alongside
+    `HOSTLIB_MSKOPT: 266` (258 + 8 for SN2GAL_RADEC). Verified: splits get past ''Begin
+    Generating Lightcurves'' without abort.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: hostlib-dztol-tight-too-strict
+  symptom: "Pippin SIM (BIASCOR) fails with `GEN_SNHOST_GALID: ZDIF=X exceeds dztol=Y`;\
+    \ in one run 6/25 BIASCOR splits failed with ZDIF values in range 0.004\u2013\
+    0.006. Small (5k) sims do not hit it."
+  cause: '`HOSTLIB_DZTOL: 0.003 0.050 0.0` has a tight tolerance (0.003) that is too
+    strict for large sims. SNANA applies an effective dztol slightly above 0.003 (includes
+    vpec-scaled contribution), but some SN/host pairs have ZDIF up to ~0.006. Large
+    sims (e.g. 100k biascor) hit these pairs by chance.'
+  fix: 'Increase the tight tolerance: `HOSTLIB_DZTOL: 0.010 0.050 0.0`. This covers
+    the max observed ZDIF=0.0056 with margin. The loose tolerance (0.050) governs
+    the z-range abort risk, and the tight tolerance only affects per-event host matching,
+    so raising it does not affect the z-range abort constraint.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: create-cov-fitopt-list-format
+  symptom: 'CREATE_COV aborts with `AttributeError: ''list'' object has no attribute
+    ''items''` at create_cov.py:267 in get_scales_from_fitopt_file. Earlier, LCFIT
+    shows no error but only FITOPT000 runs and FITOPT001 is never generated.'
+  cause: 'The FITOPT yml file referenced by LCFIT (and auto-detected by CREATE_COV)
+    is in SNANA list format (`FITOPT: - /label/ cmd`). Pippin''s CREATE_COV expects
+    dict-of-dicts format (`GROUP: {label: "scale cmd"}`), and Pippin''s LCFIT stage
+    silently ignores the list format, so the problem only surfaces at CREATE_COV.'
+  fix: 'Rewrite the FITOPT file in Pippin SYS_SCALE dict-of-dicts format, e.g. `GLOBAL:\n    no_euclid:    1.0    FILTLIST_FIT
+    ugrizy`. If LCFIT already ran with the broken format (no FITOPT001), remove COVOPTS
+    referencing missing FITOPTs from the Pippin YAML before relaunching CREATE_COV.
+    For a full science run, rerun from LCFIT (`-i 1 -s 2`) with the fixed file and
+    restore COVOPTS once FITOPT001 data exists in the BBC output.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-s-flag-wipes-completed-stage-tasks
+  symptom: After relaunching Pippin with `-s N` to re-run one failed task (e.g. FIT_BIASCOR),
+    already completed tasks in the same stage (e.g. FIT_DATA_EUCLID, FIT_DATA_LSST)
+    lose their outputs and must be re-run (about 15h of LCFIT work lost in one case).
+  cause: '`-s N` force-restarts stage N: Pippin sets `regenerate=True` for every task
+    in that stage regardless of existing hashes and removes each task''s `output_dir`
+    before re-running.'
+  fix: "Do not use `-s N` for a partial stage re-run. Rename or delete only the failed\
+    \ task's `output/` directory, then relaunch with no `-s` flag (`pippin.sh yml`).\
+    \ Pippin checks hashes, skips completed tasks (hash.txt present + output DONE)\
+    \ and re-runs only the task with no output. `-i N` is safe, as it only skips stages\
+    \ \u2264 N without touching their output."
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-hash-txt-deleted
+  symptom: hash.txt in a 2_LCFIT task directory was accidentally deleted, so Pippin
+    no longer recognises the task as unchanged and would rerun it
+  cause: Pippin stores the sha256 hash of the NML file content (yaml.safe_dump(config)
+    + NML_base_lines, exactly as written to disk) in hash.txt and uses it to decide
+    whether to skip a task
+  fix: Recompute the hash with `python3 -c "import hashlib; print(hashlib.sha256(open('<NML_path>').read().encode()).hexdigest())"`
+    and write it to `$PIPPIN_OUTPUT/<run>/2_LCFIT/<TASK_DIR>/hash.txt`; on relaunch
+    Pippin skips the task if its output is also DONE
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: salt2mu-surveygroup-biascor-bin-range
+  symptom: 'SALT2mu aborts with `FATAL ERROR ABORT called by IBINFUN: Cannot find
+    IBIN for x1=X (range: A to B)` (an undersized bin, e.g. x1bin=6.0 covering only
+    [-4,+2]), or the same abort with `range: 0.000 to 0.000` (grossly oversized bin,
+    nbin=0), when using `surveygroup_biascor=''NAME(x1bin=..:cbin=..)''`.'
+  cause: 'setup_BININFO_biasCor bins biasCor x1/c over a hardcoded range (x1:[-4,+4],
+    c:[-0.3,+0.5]), not the CUTWIN range from the input file. The single-bin loop
+    only fires if binSize is in [range, range/0.99] (e.g. x1: [8.0, 8.08]). Larger
+    bins give nbin=0; bins that don''t span the full range silently truncate coverage
+    so real events fall outside.'
+  fix: Choose bin sizes that exactly span the hardcoded range (x1bin in [8.0, 8.08],
+    cbin e.g. 0.804 for [-0.3,+0.5]) or use real bin widths. Remember that CUTWIN
+    does not set this range.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: salt2mu-biascor-1bin-sigsegv
+  symptom: "SIGSEGV in `WGT_biasCor_population` (called from `makeMap_sigmu_biasCor`\
+    \ \u2192 `prepare_biasCor`) when both x1 and c are set to exactly 1 bin each via\
+    \ `surveygroup_biascor`, even with correct full-range coverage."
+  cause: The biasCor weighting/smoothing code does not handle the fully degenerate
+    1-bin-per-dimension case.
+  fix: Do not collapse both x1 and c to one bin. Collapse only one of {x1, c} (e.g.
+    `cbin=0.804`) and keep the other at real bin width; this can be used to isolate
+    which dimension is the sparsity bottleneck in a small biasCor sim.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: salt2mu-surveygroup-biascor-ignored
+  symptom: '`surveygroup_biascor` STRINGOPT is parsed but has no effect; default biasCor
+    bin sizes are used.'
+  cause: The STRINGOPT is only consulted when MASK_BIASCOR_SAMPLE (opt_biascor bit6=64)
+    is set; otherwise prepare_IDSAMPLE_biasCor hardcodes IDSAMPLE=0, NAME='ALL' and
+    default bin sizes {x1:0.5, c:0.05} without reading it.
+  fix: Set the MASK_BIASCOR_SAMPLE bit (64) in opt_biascor so surveygroup_biascor
+    is used.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: snana-sh-missing-setup-sn-all
+  symptom: SNANA.sh fails to set up the environment because setup_sn_all.sh is not
+    found at its old path
+  cause: setup_sn_all.sh no longer exists at the path SNANA.sh referenced
+  fix: Set SNANA_DIR, SNDATA_ROOT and PYTHONPATH by hand as a workaround, or use the
+    updated SNANA.sh, which sources setup_td.sh (the fix was applied 2026-07-15);
+    use the ss alias (source setup_td.sh) to get the td_env Python/scipy
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: multitype-sim-keyerror-format-mask
+  symptom: '`KeyError: ''FORMAT_MASK''` in `submit_prog_sim.py:sim_prep_SIMGEN_INFILE_verify`
+    during `sim_prep_SIMGEN_INFILE` (pre-launch, ~1 sec) in a multi-type SIM; single-type
+    (Ia-only) sims do not show it'
+  cause: "The validator uses the Ia file (file index 0) as the reference for all `do_verify=True`\
+    \ key comparisons. When a NONIa file has `FORMAT_MASK` (e.g. via `INPUT_FILE_INCLUDE`\
+    \ \u2192 `SIMGEN_TEMPLATE_LSST.INPUT`), it reads `INFILE_KEYS[iver][0]['FORMAT_MASK']`\
+    \ from the Ia file, which lacks the key."
+  fix: 'Add `FORMAT_MASK: 32` directly to the Ia base `.input` file. The YAML `CONFIG:
+    FORMAT_MASK: 48` overrides it to 48 at runtime.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-sim-key-verify-genrange-peakmjd
+  symptom: '`KEY-VERIFY ERROR: GENRANGE_PEAKMJD: 61000 65060 in sn_ia_xxx.input` vs
+    `59520 60750 in sn_iax_dust.input` (Pippin SIM with multiple types aborts)'
+  cause: '`GENRANGE_PEAKMJD` is `do_verify=True` in `SIMGEN_INFILE_KEYCHECK`. The
+    validator reads the value from each file (following one level of INPUT_FILE_INCLUDE)
+    and requires they match. M25 CC files include `SIMGEN_TEMPLATE_LSST.INPUT`, which
+    has `GENRANGE_PEAKMJD: 59520 60750` (old DC2 range), while the Ia file has a different
+    value (e.g. v5.3 range 61000 65060).'
+  fix: 'Set `GENRANGE_PEAKMJD: 59520 60750` in the Ia `.input` file to match the CC
+    include-chain value. Use a YAML anchor (`<<: *mjd_v53`) to override ALL sub-types
+    to the correct runtime range via `GENOPT`. The same logic applies to `GENFILTERS`
+    and `SOLID_ANGLE`.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-sim-second-level-include-not-staged
+  symptom: 'Pippin SIM (multi-type) aborts at runtime during SIMnorm (INIT_ONLY step),
+    after the validator passes, with `Cannot open input file: ''SIMGEN_TEMPLATE_LSST.INPUT''`'
+  cause: Pippin stages first-level INPUT_FILE_INCLUDE files but not second-level ones.
+    A wrapper file that includes a M25 CC file, which in turn includes SIMGEN_TEMPLATE_LSST.INPUT,
+    leaves the template unstaged, so SNANA cannot find it relative to the staging
+    directory.
+  fix: Reference the M25 CC files directly in the YAML `BASE:` field and do not create
+    wrapper files with two-level includes. Pippin then stages SIMGEN_TEMPLATE_LSST.INPUT
+    as a first-level include from the M25 CC files.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: simgen-duplicate-gentype-key
+  symptom: 'Pippin SIM (multi-type) aborts with: `2 ''GENTYPE:'' keys exceeds limit=1`'
+  cause: M25 CC files (e.g. `sn_iax_dust.input`) already contain `GENTYPE` directly.
+    Adding `GENTYPE` to a wrapper file that includes the M25 CC file gives SNANA duplicate
+    GENTYPE keys, so it aborts.
+  fix: 'Do not put GENTYPE in the wrapper/base file. Put `GENTYPE: 11` (or the appropriate
+    value) in the YAML sub-type anchor instead. Pippin reads GENTYPE from the YAML
+    dict (`d.get("GENTYPE")`) if it is not found by scanning the file directly. The
+    wrapper file approach was abandoned (verified 2026-06-20 on the SCOC DESI pipeline).'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: simsed-binary-buffer-overflow-after-snana-rebuild
+  symptom: 'Pippin SIM job for Iax or 91bg crashes with `*** buffer overflow detected
+    ***: terminated` during `init_genmag_SIMSED`. The log shows the full filter summary
+    and then terminates abruptly, before any events are generated.'
+  cause: 'SIMSED binary files (SIMSED_USE_BINARY: 1) become incompatible with a recompiled
+    `snlc_sim.exe` after an SNANA rebuild (e.g. `SIMSED.SNIa-91bg_LSST-ugrizY.BINARY`).'
+  fix: 'Add `SIMSED_USE_BINARY: 0` to the YAML GENOPT for the affected sub-types (Iax,
+    91bg). Text-mode SIMSED is slower but version-independent. After any SNANA rebuild,
+    check Iax/91bg simulations for this crash before submitting large runs.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-sim-nested-logs-resubmission
+  symptom: Pippin warns `no match for PIP_...input-CPU in squeue` and then marks the
+    SIM task FAILED ("No more waiting, there are no slurm jobs active"), yet SNANA_LSST_SIM/
+    has all GENVERSIONs and LOGS/LOGS/ALL.DONE = SUCCESS.
+  cause: Re-running a SIM task whose LOGS/ dir still exists from a previous (cancelled)
+    submission makes submit_batch_jobs write output into LOGS/LOGS/ instead of replacing
+    LOGS/. The sim succeeds, but Pippin monitors the stale outer LOGS/MERGE.LOG (all
+    WAIT) and squeue, and declares failure when the jobs finish.
+  fix: 'Promote the good nested dir with `mv LOGS LOGS_stale; mv LOGS_stale/LOGS LOGS`.
+    Then `cp hash_old.txt hash.txt` (only valid if the YAML is unchanged; check with
+    diff of source vs cached YAML). Relaunch `pippin.sh yml` with no flags and the
+    task is skipped as done. Prevention: delete or rename the stale LOGS/ dir before
+    relaunching Pippin after a cancelled SIM.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: galzphot-includes-zdif-shift
+  symptom: "Naive photo-z pull (GALZPHOT\u2212GALZTRUE)/GALZPHOTERR from SIMGEN_DUMP\
+    \ has an inflated std (about 1.8), worst for galaxies with tiny ZERR (offsets\
+    \ near dztol look like 15\u03C3)."
+  cause: "With GEN_SNHOST_ZPHOT_from_HOSTLIB, DUMP GALZPHOT = HOSTLIB ZPHOT + (zSN\
+    \ \u2212 zGAL), so it includes the SN-host ZDIF shift, with |ZDIF| up to dztol(z)\
+    \ = 0.01 + 0.05z (HOSTLIB_DZTOL polynomial)."
+  fix: "Compute pull = (GALZPHOT \u2212 GALZDIF \u2212 GALZTRUE)/GALZPHOTERR, which\
+    \ gives std=1.00 in all error bins. The high-\u03C3 bin (\u03C3_z/(1+z)>0.3) still\
+    \ shows mean +0.35, std 0.79, which is expected truncated-normal asymmetry and\
+    \ not a bug."
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: set-u-breaks-snana-sourcing
+  symptom: Launcher script exits silently before Pippin starts (empty tmux pane, no
+    log, no jobs submitted).
+  cause: '`SNANA.sh` (which calls `setup_td.sh` and lmod) uses unset variables, so
+    `set -u` in the launcher aborts it.'
+  fix: Do not use `set -u`; use `set -o pipefail` only and source with `source ...
+    >/dev/null 2>&1 || true`. Sourcing can take 1-3 minutes on a login node, so wait
+    before concluding it hung.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pkill-f-kills-own-shell
+  symptom: Running `pkill -f <pattern>` kills your own shell command (exit code 144).
+  cause: '`pkill -f` matches against full command lines, including the shell command
+    that is running the pkill itself.'
+  fix: Kill by PID or by exact tmux session name instead of a pattern.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: genversion-name-length-72
+  symptom: GENVERSION names that are exactly 72 characters long are borderline and
+    may cause problems
+  cause: The GENVERSION name has a length limit; names at 72 characters sit on the
+    edge. The name is built as "PIP_" + YML.upper() + "_" + longest_task + "-00NN".
+  fix: Keep the GENVERSION name at 71 characters or fewer by shortening the YML or
+    task names (e.g. `bcmis` was shortened to `bcg`). Check with `len("PIP_" + YML.upper()
+    + "_" + longest_task + "-00NN")`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: gzip-header-false-diff
+  symptom: Comparing two runs by hashing `data.FITRES.gz` reports "data differs" even
+    though the FITRES content is identical.
+  cause: Identical FITRES files written twice differ in their gzip header bytes, so
+    hashes of the compressed bytes do not match.
+  fix: Hash the decompressed text instead, e.g. `zcat file | sha256sum`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: wfit-compressed-npz-covariance
+  symptom: The WFIT native cnpy reader rejects the covariance file (NPZ with compressed
+    entries).
+  cause: The native cnpy reader does not support compressed NPZ (ZIP_DEFLATED) entries.
+  fix: Write the covariance with `np.savez` (stored, uncompressed) instead of a compressed
+    save.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: salt2mu-prefix-overflow
+  symptom: Standalone SALT2mu output names are corrupted when absolute paths are used
+    for PREFIX.
+  cause: The SALT2mu output `PREFIX` is a `char[100]`, so long absolute paths overflow
+    it.
+  fix: Use short relative paths for PREFIX.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: wfit-default-grid-truncates-posterior
+  symptom: For small samples (~350 SN), the FoM depends on the grid box, and the native
+    FoM changes ~5% for delta(rho) = 0.002 at rho ~ -0.98.
+  cause: The default WFIT grid (w0 [-2,0], wa [-4,4], Om [0,1]) truncates the posteriors
+    of small samples.
+  fix: Do not trust FoM values from the default grid for small samples; the FoM depends
+    on the grid box, so adjust the grid to cover the posterior.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: simlib-depth-mismatch-public-euclid
+  symptom: The Bailey public Euclid SIMLIB gives m5 = 23.80 in all Euclid bands, which
+    does not match the depths quoted in its paper.
+  cause: A SIMLIB row's depth is determined by ZPT, SKYSIG, PSF1 and RDNOISE, so the
+    SIMLIB contents may not reproduce the paper's stated depth.
+  fix: Check depths with SNANA's own noise formula before trusting a SIMLIB.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: g10-alias-name-misleading
+  symptom: A Pippin alias/key name containing "G10" suggests the G10 scatter model,
+    but the actual model may differ.
+  cause: The "G10" in the alias/key name does not imply the G10 scatter model is used.
+  fix: Check the staged `PIP_*.input` for `GENPDF_FILE` and `GENMAG_SMEAR_MODEL` to
+    see what is actually configured.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: identical-population-files-p21-p23
+  symptom: P21 and P23 population files appear to be distinct by name but give identical
+    results.
+  cause: The P21 and P23 population files can be byte-identical.
+  fix: Compare file content rather than names. Old population files are in `population_pdf/DES-SN5YR_obsolete.tar.gz`
+    (read with `tar -xzOf`).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: hostlib-snr-detect-missing-obs-columns
+  symptom: SNANA aborts in `snr_detect_HOSTLIB` when `HOSTLIB_SNR_DETECT` is used
+  cause: '`HOSTLIB_SNR_DETECT` requires `[band]_obs` and `[band]_obs_err` columns
+    in the HOSTLIB, and they are missing'
+  fix: Add `[band]_obs` and `[band]_obs_err` columns to the HOSTLIB. Do not copy `HOSTLIB_SCALE_SERSIC_SIZE`
+    from another library, as it is a library-specific fudge.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: euclid-y-treated-as-lsst-y
+  symptom: Euclid Y band is silently treated as LSST y (wrong efficiency curve, trigger
+    logic, NOBS cuts, systematics) when reusing M25 files written for `ugrizY`
+  cause: LSST y is `y` and Euclid Y is `Y`, and the M25 files were written for a different
+    `ugrizY` filter set naming
+  fix: Edit any M25 file written for `ugrizY` so that it uses the correct filter naming
+    for the combined Euclid + LSST filter set.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-check-mode-external-biascor-missing
+  symptom: Pippin check-mode of an analysis YAML fails
+  cause: The analysis YAML imports EXTERNAL biascor outputs that do not exist yet
+  fix: Run the biascor YAML first so the outputs exist, then check/run the analysis
+    YAML.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-num-jobs-exceeds-queue
+  symptom: Pippin task never starts; message like "NUM_JOBS 320 would exceed 0/300"
+  cause: 'Pippin config `max_jobs_in_queue: 300` (running+waiting) is smaller than
+    the number of jobs the task requests, so it can never start. Also `max_jobs: 100`
+    limits running jobs, and tasks launch only while the running count is < 100, so
+    big fit branches run serially.'
+  fix: Keep the number of jobs per task at or below max_jobs_in_queue (or raise that
+    limit); expect large fit branches to run serially because of max_jobs.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: sim-hostgal-snsep-check-abort
+  symptom: Simulation aborts in `check_SNDATA_HOSTGAL_SNSEP` (0.15 arcsec tolerance,
+    checked only for CID%19==0)
+  cause: Giant hosts in the HOSTLIB (huge a0_Sersic) place the SN ~330 arcsec off;
+    DEBUG_SNSEP has no input key to disable the check.
+  fix: Cut giant hosts from the HOSTLIB (make_hostlib_sizecap.sh).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: hostlib-snr-detect-missing-err-columns
+  symptom: Simulation problem when using `HOSTLIB_SNR_DETECT` with a HOSTLIB
+  cause: '`HOSTLIB_SNR_DETECT` needs both `[band]_obs` and `[band]_obs_err` columns,
+    and the HOSTLIB lacks the error columns.'
+  fix: Remove `HOSTLIB_SNR_DETECT` if the HOSTLIB lacks the error columns (or add
+    them).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: pippin-external-config-purged
+  symptom: Rerunning a Pippin analysis with `-i 5 -s 6` fails because the external
+    biascor pipeline's `1_SIM/*/config.yml` and `2_LCFIT/*/config.yml` are missing
+    (purged from pscratch while other files remained).
+  cause: Pippin opens the external config.yml files while building EXTERNAL tasks,
+    before honouring `-i`, so purged files break the run even when those stages are
+    skipped.
+  fix: The analysis' own `1_SIM/<task>/config.yml` and `2_LCFIT/<task>/config.yml`
+    are exact copies (OUTPUT points to the external dir); restore the missing files
+    with `cp -n`.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: rsync-symlink-too-many-levels
+  symptom: rsync into the lsst group CFS path (`TD/SN`) fails with "Too many levels
+    of symbolic links".
+  cause: The lsst group `TD/SN` directory is a symlink to the `desc-sn` directory
+    on CFS.
+  fix: Use the desc-sn path directly for the rsync.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: shifter-user-site-packages-shadow
+  symptom: Every create_covariance.py job fails with FAIL_MODE=UNKNOWN; error `matplotlib.cm
+    has no attribute register_cmap`
+  cause: SNANA batch jobs using SBATCH_SHIFTER_*.TEMPLATE run in the lsstdesc/td-env-cpu:dev
+    image (Python 3.10), where `pip install --user` packages in ~/.local/lib/python3.10
+    shadow the image's own packages. matplotlib 3.10.1 from ~/.local broke the image's
+    seaborn 0.11.2.
+  fix: Set `export PYTHONNOUSERSITE=1` in the Pippin launcher; it propagates via sbatch
+    to shifter. The interactive td_env (Python 3.12) is unaffected.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: chainconsumer-version-fragmented-contours
+  symptom: Contours from the same WFIT_CHI2GRID file are fragmented instead of smooth
+    ellipses.
+  cause: chainconsumer 1.3.0 (td_env, picked up when PYTHONNOUSERSITE=1) renders the
+    contours differently from chainconsumer 1.1.2 (user site-packages), which gives
+    smooth ellipses.
+  fix: Pin and check the chainconsumer version (1.1.2 gives smooth ellipses) when
+    making paper figures.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-01)
+- id: des-sn5yr-mirror-fits-differs-from-release
+  symptom: The mirror file $SNDATA_ROOT/lcmerge/DES-SN5YR/DES-SN5YR_DES/DES-SN5YR_DES_PHOT.FITS.gz
+    is 65,854,103 bytes, while the GitHub release copy is 66,106,516 bytes. The mirror
+    uses band names DES-r, DETNUM instead of CCDNUM, and has a TEXPOSE column.
+  cause: The mirror copy is a v12_01 rewrite of the release file, so it is not byte-identical
+    to it.
+  fix: Do not assume the two copies are identical; compare file hashes. MJD, BAND,
+    FLUXCAL, FLUXCALERR and PHOTFLAG agree on all real epochs. The HEAD, LOWZ and
+    Foundation FITS files are identical between the two sources.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: perlmutter-port-from-stage6-midway-paths-fail
+  symptom: Pippin run with -i 5 on Perlmutter fails because Midway paths in the stage
+    1-5 BASE files cannot be read.
+  cause: Pippin -i 5 still builds every stage 1-5 task and reads its BASE files, which
+    still reference Midway paths.
+  fix: Take the staged stage 6/7/8 inputs (BBC *.input, CREATE_COV *.INPUT + input_file.txt
+    + sys_scale.yml, WFIT *.INPUT) from the run's backup tars, substitute paths and
+    the batch template, and run submit_batch_jobs.sh per stage. Nested backup tars
+    (e.g. 7_CREATE_COV.tar -> UNBIN.tar) can be streamed with tar -xOf outer inner
+    | tar -x --exclude=...
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: salt2mu-nbin-logmass-default-range-abort
+  symptom: SALT2mu aborts in set_BINSIZE_SAMPLE_biasCor when nbin_logmass>1 while
+    logmass_min/logmass_max are still the defaults (-40/+40); after the change, all
+    jobs of a re-run fail after waiting in the queue
+  cause: Since commit d25a9afa (2025-04-17) SALT2mu checks that logmass_min/max are
+    set when nbin_logmass>1. Older inputs (e.g. K25, built with v11_05t-128) silently
+    used the -40/+40 defaults, which gave 2 bins split at 0.
+  fix: Set logmass_min and logmass_max explicitly. To reproduce an old run exactly,
+    use logmass_min=-40.001 and logmass_max=40.001 (same bins, passes the check),
+    one key per line. When re-running an old analysis on current code, run one BBC
+    fit on the login node first to catch the check before submitting the full queue.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: shifter-auto-kill-scancel-not-found
+  symptom: After a BBC/LCFIT job fails, the merge step reports it is killing all remaining
+    jobs, but inside Shifter `scancel` and `squeue` return "command not found". The
+    remaining jobs stay RUNNING, waiting for outputs, until walltime.
+  cause: Inside the Shifter image the Slurm commands `scancel` and `squeue` are not
+    available, so the automatic job kill in the SNANA merge step cannot run.
+  fix: 'After any FAIL in ALL.DONE, check the queue and cancel the remaining jobs
+    by work directory: squeue -u $USER -h -o "%i %Z" | awk ''$2 ~ /<outdir>/ {print
+    $1}'' | xargs scancel'
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: wfit-cmb-prior-seed-data-dependent
+  symptom: Two nearly identical wfit runs on the same samples give per-sample w values
+    that differ by ~0.05 (~2.5 sigma_w) when using -ranseed_Rcmb 1.
+  cause: With -ranseed_Rcmb 1, wfit's seed is the product of the first 5 MU values
+    of the Hubble diagram times 8224532 (ISEED_UNIQUE), so a 1e-4 mag change in MU
+    produces a different random CMB-prior shift.
+  fix: When comparing two runs on the same samples, force the same integer with -ranseed_Rcmb
+    in both runs (the seed can be reproduced with M26_CCPRIOR_RERUN/diagnostics/control_vs_m26/iseed.py),
+    or compare only many-sample means.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: bbc-old-result-missing-restore-des5yr
+  symptom: A BBC result from a run made before 2025-09-12 is not reproduced when restoring
+    with restore_bug_ccprior=1 alone; in K25, scalePCC is 0.49 instead of 0.29.
+  cause: The fix in commit edc54f9b made CC-prior sim events bias-corrected, so restore_bug_ccprior=1
+    alone does not reproduce older BBC runs.
+  fix: Also restore with restore_des5yr=1. To check quickly, build the old SALT2mu
+    from the tagged version (git checkout <tag>; cd src; make ../bin/SALT2mu.exe,
+    with the SNANA.sh environment, native and not in the container) and rerun one
+    fit on the login node (~5 min).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: stale-cancelled-joblist-logs-break-merge
+  symptom: Merge step writes FAIL to ALL.DONE and tries to kill all jobs after a partly
+    cancelled submit_batch_jobs task is resubmitted by hand; log lines 'CANCELLED
+    ... DUE to SIGNAL' are found in the old CPU*_JOBLIST_*.LOG files. Later fits run
+    from the wrong folder and abort instantly, and MERGE.LOG YAML is broken.
+  cause: The merge step scans all CPU*_JOBLIST_*.LOG files in the SCRIPTS dir for
+    Slurm errors, so old logs from the cancelled run are picked up. The kill branch
+    cd's out of the SCRIPTS dir and appends kill text to MERGE.LOG.
+  fix: Move the old CPU*_JOBLIST_*.LOG files in the SCRIPTS dir aside before resubmitting
+    the unfinished jobs. Test with a hand-run `submit_batch_jobs.py <input> --merge
+    -t <T_STAMP> --cpunum 0`, which should exit 0 without writing ALL.DONE, before
+    resubmitting.
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: create-cov-seaborn-matplotlib-nousersite
+  symptom: create_covariance dies on seaborn/matplotlib when a job script is run by
+    hand on a login node via shifter
+  cause: User site-packages are picked up inside the container when PYTHONNOUSERSITE
+    is not set
+  fix: Run `export PYTHONNOUSERSITE=1` before `shifter --image=docker:lsstdesc/td-env-cpu:dev
+    --module=none sh CPUnnnn_JOBLIST_*.CMD > CPUnnnn_JOBLIST_*.LOG`, after cancelling
+    the queued Slurm copy of the job
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: failed-task-all-done-stays-fail
+  symptom: ALL.DONE still reads FAIL after a failed task was successfully rerun
+  cause: A failed task leaves three records (NJOB_FAIL count in the MERGE.LOG header,
+    SCRIPTS/FAIL_REPEAT_<job>.CMD, and SCRIPTS/FAIL_SUMMARY.LOG, which is copied into
+    MERGE.LOG at every merge); a plain --merge does not clear them or write ALL.DONE
+  fix: Clear all three records, set one finished row to WAIT, then run `submit_batch_jobs.py
+    <input> --MERGE_LAST -t <T> --cpunum <last>` using the exact line from the last
+    CPU script; this gives SUCCESS and normal clean-up
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: wfit-all-done-appears-late
+  symptom: A task's ALL.DONE and summary do not appear when running submit_batch WFIT
+    scripts by hand
+  cause: The task's MERGE_LAST script is not at the end of the list, so its ALL.DONE
+    only appears once the whole list is done
+  fix: Place each task's MERGE_LAST script at the end of the list
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: background-git-pull-rebase-stops
+  symptom: A background script that runs `git pull --rebase` stops
+  cause: The local repository has uncommitted edits
+  fix: Edit, commit and push in one step while such a watcher script is running
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: lcfit-tables-uncompressed-merge-hang
+  symptom: 'Pippin MERGE aborts with `ERROR: Could not find FITOPT*[''NPZ'', ''npz'',
+    ''gz''] files in <run dir>/2_LCFIT/<task>/output/<version>` and `25 errors checking
+    inputs`, although LCFIT ALL.DONE says SUCCESS; Pippin then hangs without writing
+    a merge done file.'
+  cause: merge_cleanup_final in submit_prog_lcfit.py runs one gzip command listing
+    every FITOPT* file path via os.system. With many versions x fit options x table
+    formats (~308,000 characters) the shell rejects the argument list (exit 127, argument
+    list too long); the error is discarded and the return code is not checked. Since
+    merge.py get_fitres_wildcard requires .gz or NPZ tables, the missing compression
+    became fatal.
+  fix: Gzip the FITOPT tables by hand in batches (printf '%s\0' PIP_*/FITOPT*.FITRES
+    PIP_*/FITOPT*.ROOT PIP_*/FITOPT*.SNANA | xargs -0 -n 20 -P 8 gzip) run in the
+    LCFIT output directory, then rerun Pippin. Before rerunning, move failed 5_MERGE/<task>
+    and 6_BIASCOR/<task> folders out of the run directory, otherwise the saved hash
+    causes the task to be marked FAILED without rerunning.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: perlmutter-shared-mem-request-sets-cpu-charge
+  symptom: A one-task job requesting --mem=4G or --mem=7G is charged as 4 CPUs on
+    the Perlmutter shared CPU queue, so it costs more than expected; a request of
+    --mem=3800M is charged as 2 CPUs.
+  cause: The shared CPU queue allocates 1,905 MB per CPU (DefMemPerCPU=1905), so the
+    memory request determines how many CPUs are charged.
+  fix: Before launching a large array of fits, read MaxRSS of one finished task (sacct
+    --format=MaxRSS on the .batch step) and request the smallest memory tier that
+    fits; check the charge with sacct -X --format=ReqMem,AllocCPUS.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: private-github-repo-clone-no-credentials
+  symptom: git clone https://github.com/<user>/<private repo> fails with 'could not
+    read Username for https://github.com'; over SSH, 'Permission denied (publickey)'.
+    Public repositories clone normally.
+  cause: The new machine has no GitHub credentials at all (no SSH key, no gh, no stored
+    token).
+  fix: Run ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_github, add a 'Host github.com'
+    block with IdentityFile and IdentitiesOnly yes to ~/.ssh/config, register the
+    .pub key at GitHub (Settings, SSH keys, type Authentication Key), then clone with
+    git@github.com:<user>/<repo>.git. Test with ssh -T git@github.com. Also set git
+    config --global user.name and user.email, or commits fail.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: shallow-clone-missing-pinned-commit
+  symptom: '`git cat-file -t <pinned commit>` gives `fatal: Not a valid object name`;
+    `git describe --tags` gives `No names found, cannot describe anything`.'
+  cause: The install was made as a shallow clone (`git rev-parse --is-shallow-repository`
+    prints `true`, one commit only), so older commits and tags are absent.
+  fix: Do not deepen the production install. Make a second, full clone in its own
+    folder, check out the pin there and build it separately.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: kcor-fits-hash-differs-cwd-header
+  symptom: '`kcor.exe` run on the same input with the same SNANA source at two sites
+    gives different sha256 for the output `.fits`.'
+  cause: The primary header stores the working directory (`CWD`). All seven tables
+    (ZPoff, SN SED, KCOR, MAG+MWXTCOR, FilterTrans, PrimarySED) were identical, maximum
+    absolute difference 0.
+  fix: Compare table by table with astropy (data arrays and header keys), not the
+    file hash.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: delta-accounts-json-pm-missing
+  symptom: '`accounts` fails on Delta with "Can''t locate JSON.pm in @INC"'
+  cause: After `setup_td.sh`, the conda `perl` of `td_env` comes first in `PATH` and
+    lacks the JSON module that the site script needs.
+  fix: 'Run it in a clean environment: `env -i HOME=$HOME USER=$USER PATH=/usr/local/bin:/usr/bin:/bin:<site
+    scripts dir> bash -c accounts`.'
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: shared-install-outputs-under-one-user
+  symptom: Simulations and Pippin outputs from every user land in one person's folder
+  cause: setup_td.sh had PSCRATCH and SNANA_DEBUG written with one user name
+  fix: Build the paths from ${USER:-$(id -un)} and create the folders on first use
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: shared-install-executables-no-group-execute
+  symptom: Group members get 'Permission denied' when running binaries built by make;
+    binaries show -rwxrw----
+  cause: Binaries built by make under a restrictive umask lack group execute permission
+  fix: Find them with find <software dir> -perm -u+x ! -perm -g+x and apply chmod
+    g+x (16 files were affected)
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: shared-install-wrong-group-after-rsync
+  symptom: Files copied from another site have the copying user's primary group instead
+    of the project group
+  cause: rsync -a keeps the numeric primary group of the copying user instead of the
+    project group
+  fix: Run chgrp -R <project group> <dir> and find <dir> -type d -exec chmod g+s {}
+    +
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: sha256sum-check-missing-files-wrong-folder
+  symptom: '`sha256sum -c list.txt` reports every file as missing'
+  cause: The paths in the list are relative to the folder where the list was made,
+    which is one level below where the list file sits.
+  fix: Run `sha256sum -c list.txt` from the folder where the list was made, not from
+    the folder containing the list file.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: remote-du-timeout-large-project-area
+  symptom: A remote `du` over a large project area takes minutes and times out
+  cause: The project area is large and the filesystem is busy.
+  fix: List the contents with `ls -la` first, then run `du` only on the folders you
+    intend to copy.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: mcp-v2-fastmcp-import-error
+  symptom: 'ModuleNotFoundError: No module named ''mcp.server.fastmcp'' when starting
+    the tool server or collecting eval/test_mcp_tools.py'
+  cause: pip install mcp now installs version 2, where FastMCP was renamed; the assistant's
+    server is written for version 1.
+  fix: pip install "mcp>=1.0,<2". The dependency is pinned in pyproject.toml on branch
+    delta-support. On a cluster with a shared conda environment, use a dedicated virtual
+    environment (python -m venv .venv inside the clone, run with env -u PYTHONPATH
+    PYTHONNOUSERSITE=1) so the shared environment is not changed.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: lcfit-missing-path-sndata-sim-list
+  symptom: 'submit_batch_jobs.sh with an &SNLCINP namelist aborts while preparing:
+    "No such file or directory: $SNDATA_ROOT/SIM/PATH_SNDATA_SIM.LIST". Nothing is
+    submitted, but the output folder is created with ALL.DONE = FAIL.'
+  cause: submit_prog_lcfit.py (fit_prep_path_list) opens the list of simulation folders
+    without checking that it exists. On a fresh SNDATA_ROOT where no simulation has
+    been written yet the file is absent.
+  fix: Create an empty $SNDATA_ROOT/SIM/PATH_SNDATA_SIM.LIST; remove or rename the
+    failed output folder before resubmitting.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: fit-submit-duplicate-version-dirs
+  symptom: submit_batch_jobs.sh for a light curve fit of simulations aborts with "Found
+    2 <GENVERSION> directories. Only one VERSION directory allowed", naming one and
+    the same folder (Invalid multiple VERSIONs)
+  cause: Every simulation submission appends its PATH_SNDATA_SIM to $SNDATA_ROOT/SIM/PATH_SNDATA_SIM.LIST.
+    Submitting twice (for example after a cancelled attempt) leaves the same path
+    on two lines, so the fit submit finds each version once per line.
+  fix: Remove the duplicate line (sort -u on the list), move the failed fit output
+    folder away, and resubmit.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: simsed-stale-binary-copied-model
+  symptom: Stale binary file ... Cannot remake binary file in batch mode (checkBinary_SIMSED)
+  cause: The flux table binary in SIMSED_PATH_BINARY must be newer than SED.INFO and
+    KCOR_FILE. A copy of the model that does not keep file modification times, or
+    keeps them in a different order, breaks this check.
+  fix: Copy with file times preserved, or copy the binaries to a folder of your own,
+    check their sha256, and touch them so the timestamps are in the required order.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: simsed-sed-binary-absolute-paths
+  symptom: binary SED file does not match expected file (init_genmag_SIMSED)
+  cause: SED.BINARY inside the model folder stores the absolute path of every spectrum
+    file at the site where it was made, so it cannot be read at any other site.
+  fix: Create a model folder of your own that links to all files except SED.BINARY,
+    then run snlc_sim.exe once outside batch mode (no JOBID argument; SIMSED_USE_BINARY
+    257 unchanged) so it writes a new cache. For 1,001 spectra this takes about 4
+    minutes. The flux table binary is still read as is.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: recovery-test-against-raw-sim-columns-dust-models
+  symptom: A recovery test comparing fitted c and mB to the raw SIM_c and SIM_mB columns
+    fails under the dust based population models (P23, BS21).
+  cause: Fitted values include host dust and population offsets. A fit returns about
+    SIM_c + SIM_AV/SIM_RV for c, and about SIM_mB + SIM_AV (1 + 1/SIM_RV) + MAG_OFFSET
+    for mB, so the raw truth columns do not match what the fit reports.
+  fix: "Compare fitted values to the dust- and offset-corrected truth: SIM_c + SIM_AV/SIM_RV\
+    \ for c, and SIM_mB + SIM_AV (1 + 1/SIM_RV) + MAG_OFFSET for mB. For a healthy\
+    \ fit, mean(c \u2212 SIM_c) is about +0.10 and mean(mB \u2212 SIM_mB) is about\
+    \ +0.19."
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: snlc-fit-sncid-list-command-line-truncated
+  symptom: 36 names given as `SNCID_LIST a,b,c,...` on the command line; the fit processes
+    only 22 and ends normally. The log says `Store 22 string CIDs from integer SNCID_LIST`.
+  cause: The command line value is cut at a fixed length; names beyond it are dropped
+    without a message.
+  fix: Write the names to a file, one per line, and pass `SNCID_LIST_FILE <file>`.
+    The log then says `Store 36 string CIDs from file SNCID_LIST_FILE`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: batch-fit-merge-oom-no-alldone
+  symptom: All *_SPLITnnn.DONE files exist and MERGE.LOG shows the version as DONE,
+    but the version folder is empty, there is no ALL.DONE, a BUSY_MERGE_CPUnnnn.LOCK
+    is left, and sacct shows the last job as OUT_OF_MEMORY with its log ending in
+    'Killed ... submit_batch_jobs.py ... --MERGE_LAST'.
+  cause: The last job also runs the final merge. For a table of 3.47 million rows
+    (2.8 GB of text) the merge step needs more than the 4 GB of memory per CPU of
+    the batch template.
+  fix: Remove the lock and rerun the merge alone in a job with more memory (submit_batch_jobs.py
+    <nml> --MERGE_LAST), or ask for more memory per CPU for very large bias simulation
+    fits from the start.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: wfit-summary-idir-data-vs-sim-rows
+  symptom: One WFIT_SUMMARY.FITRES with 26 rows (iDIR 0-25) and no label saying which
+    rows are data and which are simulation.
+  cause: 'iDIR follows the sorted list of CREATE_COV output folders: the `..._DATA_OUTPUT_BBCFIT`
+    folder comes first, then the `..._SIM_OUTPUT_BBCFIT-0001...` folders.'
+  fix: Check `ls 7_CREATE_COV/<COV>/output` before averaging; drop iDIR 0 (data) from
+    simulation means.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: merge-last-rerun-missing-fitres-after-killed-merge
+  symptom: Rerunning submit_batch_jobs.py <nml> --MERGE_LAST prints "No merge updates
+    -> do nothing", then aborts in the final cleanup with "Missing expected <version>/FITOPT000.FITRES"
+    and writes ALL.DONE = FAIL. The merged MERGE_<version>_FITOPT000.FITRES exists
+    and is complete, the version folder is empty, and BUSY_MERGE_CPU<n>.LOCK is left
+    behind.
+  cause: The last job was killed for memory during the merge row count (nrow_table_TEXT)
+    of a 2.8 GB text table at 4 GB per CPU. MERGE.LOG had already been rewritten with
+    state DONE for that row, so the merge driver only wraps up rows whose state changes
+    in a pass. The row count check, the move of MERGE_* into the version folder and
+    the gzip were therefore never repeated.
+  fix: 'Finish the three steps by hand in a small job: count ^SN: rows in the MERGE_
+    file against MERGE.LOG (streaming with grep -c), check one VARNAMES line, compare
+    a sha256 of the SN: rows with that of the 200 parts concatenated in sorted order,
+    then gzip -c the MERGE_ file to <version>/FITOPT000.FITRES.gz. Leave ALL.DONE
+    as FAIL with a note beside it; do not forge SUCCESS. Prevention: give the jobs
+    enough memory for the merge (the last job does it), or set BATCH_MEM so the text
+    table fits several times.'
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: delta-cpu-partition-long-priority-wait
+  symptom: Jobs in the cpu partition stay pending with reason Priority for 12 hours
+    or more
+  cause: The cpu partition is congested when about 1,300 jobs are pending
+  fix: Move the pending job to cpu-interactive (1 hour limit) with scontrol update
+    jobid=<id> partition=cpu-interactive timelimit=01:00:00, or use gpuA100x4-interactive;
+    these started within seconds on the same night
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: delta-interactive-one-job-per-user-limit
+  symptom: A second sbatch to an interactive partition fails with QOSMaxSubmitJobPerUserLimit
+  cause: The interactive partitions accept only one job per user at a time
+  fix: Chain short jobs one after another instead of submitting them in parallel
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: delta-squeue-sacct-time-zone-offset
+  symptom: Job wait times computed from squeue or sacct timestamps look off by six
+    hours
+  cause: squeue and sacct print Central time, while date -u prints UTC, six hours
+    ahead
+  fix: Compare like with like (both Central or both UTC) before stating how long a
+    job waited
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: shared-base-seed-correlated-samples
+  symptom: A feature seen in several samples from one batch simulation (for example
+    one redshift bin low in each GENVERSION) looks like independent confirmation,
+    but it is a single fluctuation. Two simulations with the same base seed and different
+    NGEN_UNIT or number of parts share no events, and the overlap is only found by
+    merging on truth columns.
+  cause: Samples simulated under one RANSEED_REPEAT base seed have correlated noise,
+    so they are not independent realisations.
+  fix: For a control that must be independent, use another seed. To check whether
+    two simulations share events, merge on the truth columns (true redshift, colour,
+    stretch and peak date) before assuming either way.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: merge-after-split-lcfit-errors-despite-all-done
+  symptom: A closing SNANA merge called after the last part ends finds no files and
+    prints errors, although ALL.DONE says SUCCESS.
+  cause: SNANA's own merge packs the SPLIT_JOBS_LCFIT folder away after the last part
+    ends, so a merge called afterwards finds nothing.
+  fix: Test for ALL.DONE first; do not call a closing merge afterwards.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: shared-sim-gentype-across-models
+  symptom: A check that all four models appear in the fitted table counted distinct
+    SIM_GENTYPE values and found three.
+  cause: Two NON1ASED models of the DES contamination simulation both carry generated
+    type 20.
+  fix: Tell models apart by matching CID to the SNID of each model's *_HEAD.FITS.gz
+    file (NONIaMODEL00 to 03 in the file names), not by SIM_GENTYPE.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: create-covariance-gensed-byosed-module-not-found
+  symptom: 'ModuleNotFoundError: No module named ''gensed_BYOSED'' when create_covariance.py
+    is run by hand'
+  cause: The script imports a module that lives in $SNANA_DIR/src, not in util.
+  fix: Set PYTHONPATH=$PYTHONPATH:$SNANA_DIR/src before the command.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: bbc-planted-mag-shift-underestimated-in-systematic-matrix
+  symptom: A magnitude shift planted in one BBC variant appears in the binned systematic
+    matrix smaller than planted and near zero at mid redshift (e.g. 0.0099 mag of
+    a planted 0.02 z)
+  cause: BBC takes a constant out of the shift; the fitted w is unaffected because
+    the zero point absorbs a constant.
+  fix: Write the covariance test on the slope of the shift with redshift, not on its
+    absolute size.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: setup-td-conda-activation-slow-login-node
+  symptom: A short command beginning with `source <user area>/TD/setup_td.sh -c` hits
+    the 120 s tool limit; `ps` shows `conda shell.posix activate td_env` still running
+    after 2 minutes.
+  cause: The conda activation reads many small files on the shared filesystem, which
+    is slow on a busy login node.
+  fix: For a check that needs only one small pure Python package, use the system `python3`
+    with `pip install --target <scratch folder>` and `PYTHONPATH`; keep the full environment
+    for jobs. Do not chain `git commit` and `git push` behind such a command in one
+    line, since they ran minutes later than expected.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: continued-fit-inherits-old-time-limit-log
+  symptom: A fit of 40 parts cut by the job time limit with 39 parts done; after a
+    second job finished the missing part (all 40 DONE files present), the SNANA merge
+    marked the fit FAIL in ALL.DONE. The old part log contains the Slurm line "CANCELLED
+    ... DUE TO TIME LIMIT".
+  cause: The launcher appends to a part's log. The old log still held the line Slurm
+    wrote when the first job was cut, and the merge treated that line as a failure
+    of the new attempt.
+  fix: When a part is run again, move its old log aside first (or write to a fresh
+    log), then merge. Not yet applied in pipeline/run/ at the time of writing; do
+    it before any run that relies on continuation.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: grep-abort-fatal-matches-snana-setting-line
+  symptom: A job that ran 21 simulations to the end was marked failed by its own check
+    stage. The check greps logs for FATAL|ABORT and matches all 21 logs.
+  cause: 'Every SNANA simulation log has the line `ERRMAP_BADVAL_ABORT: 1  (ON)`,
+    so the pattern `FATAL|ABORT` matches all logs.'
+  fix: Match SNANA's own abort banner (`FATAL ERROR ABORT|ABORT program on Fatal Error`)
+    instead of the bare words.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: job-script-bare-grep-last-command-exit-1
+  symptom: A job script ended with exit code 1 although all fits ended gracefully,
+    and Slurm recorded the job as FAILED.
+  cause: The script's last command is `grep FATAL`, which returns non zero when nothing
+    is found.
+  fix: Never leave a bare grep as the last command of a job script. End the script
+    with an explicit `exit 0` after the checks.
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: mem-block-deadlocks-srun-steps
+  symptom: A wrapper job that bundled several scripts sat with its first srun step
+    running and all later srun steps waiting indefinitely.
+  cause: With --mem= on the job and no memory named on the steps, each step asks for
+    the whole block.
+  fix: Use --mem-per-cpu on the job and on every step. pipeline/run/fits_in_one_job.sbatch
+    now names it per step and refuses to start when SLURM_MEM_PER_NODE is set. Bundle
+    only scripts that run as plain processes.
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: slurm-inherited-env-job-dies-in-seconds
+  symptom: A batch job submitted from a shell running inside a Slurm job stops after
+    6 to 40 seconds with a memory or node error ("memory as a node block"), although
+    the same script works from the login node.
+  cause: sbatch passes the environment on, including SLURM_MEM_PER_NODE and other
+    SLURM_* and SBATCH_* variables of the host job; they conflict with --mem-per-cpu
+    of the new job.
+  fix: 'Drop the inherited variables at submission: env $(env | grep -o ''^SLURM_[A-Z_0-9]*\|^SBATCH_[A-Z_0-9]*''
+    | sed ''s/^/-u /'') sbatch job.sbatch'
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: bbc-force-pia-perfect-data-all-contaminant
+  symptom: BBC fit of a simulated sample given as data with force_pIa=perfect returns
+    PROBCC_BEAMS = 1 for all objects, alpha near 0.108, w near -2; a cosmology fit
+    may abort. Seen as CONTAM_DATA = 1.0 with 919 of 968 true SNe Ia given non-Ia
+    probability 1.
+  cause: In SALT2mu.c (near line 9060 of build v12_02d-94-gac8a5a9a) the truth index
+    is filled only inside if ( !IS_DATA ), so for data every object counts as not
+    Type Ia.
+  fix: Give the true types through a probability column of 1 and 0 and name it with
+    varname_pIa.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: fluxerr-scale-after-first-peak-date
+  symptom: 'Fits using the FUDGE_FLUXERR_SCALE fit option differ from fits on light
+    curve files whose errors are scaled by the same factor: first peak date differs
+    for about 14% of events, and w of a simulated sample differs by 0.0067 for a scale
+    of 0.7 (0.0002 for 1.3).'
+  cause: The option is applied in FLUXERRCALC, which SNRECON calls after SET_PEAKMJD
+    (snana.F90), so the first peak date and epoch window are set with the unscaled
+    errors.
+  fix: For a test of wrong flux errors, scale the errors in the files. Use the FUDGE_FLUXERR_SCALE
+    option only when a 4% error on the effect is acceptable.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: fit-sample-500-or-more-pairs-unreadable
+  symptom: Every part of a split light curve fit aborts in its first seconds while
+    opening the sample, with an abort raised in the FITS reader of the data format
+    naming the number of files, although the simulation ended with SUCCESS. Seen for
+    samples of 500 and 875 pairs of HEAD and PHOT files.
+  cause: MXFILE_SNFITSIO is 500 in sntools_dataformat_fits.h and the test also stops
+    at exactly 500, so at most 499 pairs are read. A simulation run with submit_batch_jobs
+    writes one pair per part, so the number of parts equals the number of pairs.
+  fix: Cut a simulation into at most 499 parts. For an existing sample, split it into
+    two folders of links, each with its own .LIST and a copy of the .README; fit both
+    with one input and join the two tables, counting rows and checking that no CID
+    occurs twice. Before queueing a fit on any new sample, try the fit program on
+    a few events (MXEVT_PROCESS 10).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: sim-total-depends-on-number-of-parts
+  symptom: The same simulation input generates a slightly different total when split
+    into a different number of parts (38,540,600 with 700 parts, 38,540,500 with 500,
+    38,540,250 with 350). A check expecting an exact number taken from another split
+    fails by a few hundred events (e.g. check S2 fails by 350 of 38,540,600).
+  cause: '`submit_batch_jobs` divides the requested number by the number of parts
+    and rounds the number per part; the total is the rounded number times the parts.'
+  fix: Take the expected number from `--nosubmit` output of the split that will actually
+    run (number per part times parts), or give a check on the total a tolerance of
+    one event per part times a few. The written fraction is not affected.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: merge-fail-from-foreign-slurm-line-in-part-log
+  symptom: 'Closing merge writes ALL.DONE FAIL within a minute although all parts
+    have DONE files; MERGE.LOG note ''JOBS KILLED ... slurm failure identified in
+    CPU####...LOG'' quotes a line such as ''STEP ... CANCELLED ... DUE TO TIME LIMIT'';
+    if parts were not submitted by SNANA, merge also crashes with KeyError: ''SBATCH_LIST'''
+  cause: check_for_slurm_failure in submit_prog_base.py searches every CPU*.LOG for
+    FAIL, KILL, ERROR, CANCEL (and lower case forms) and treats a hit as a failed
+    part. A part cut by a time limit after its fit was done, or continued in a later
+    job, leaves such a line in its log.
+  fix: 'Before the closing merge, move aside every part log that holds such a line
+    and belongs to a part whose DONE file exists (SNANA''s own lines start with _@_
+    and do not count). The private analysis launcher does this (stop_line in pipeline/run/fits_in_one_job.sbatch);
+    other scripts calling --MERGE_LAST must do the same. After such a FAIL, the fitted
+    parts are untouched: set ALL.DONE and the note appended to MERGE.LOG aside and
+    call the merge again.'
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: merge-cleanup-cut-by-time-limit
+  symptom: Merge job is cut during clean up (packing of part files, gzip, tar of part
+    scripts) and leaves no ALL.DONE
+  cause: The clean up after the merge took 20 to 25 minutes for about 4,000 parts
+    on a Lustre disk, and a job cut in it cannot be continued by SNANA.
+  fix: Give the merge a Slurm job of its own so the clean up has enough time.
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: perlmutter-shifter-matplotlib-register-cmap-usersite-shadow
+  symptom: 'Pippin Stage 7_CREATE_COV (create_covariance.py in docker:lsstdesc/td-env-cpu:dev
+    via SBATCH_SHIFTER_SHARED.TEMPLATE) exits immediately with FAIL_MODE: UNKNOWN
+    in MERGE.LOG; COVMAT_*.LOG shows pandas warnings followed by AttributeError: module
+    ''matplotlib.cm'' has no attribute ''register_cmap'' when importing seaborn.'
+  cause: The user-site matplotlib (3.10.1) under <user site>/lib/python3.10/site-packages
+    is visible inside Shifter and shadows the container's lsst-scipipe-4.1.0 matplotlib,
+    which is incompatible with the container's older seaborn.
+  fix: Add 'export PYTHONNOUSERSITE=1' to a copy of SBATCH_SHIFTER_SHARED.TEMPLATE
+    before REPLACE_JOB. Verified 2026-12-15 in SBI_BOYD25_MIN, where all 6 binned
+    and unbinned CREATE_COV tasks then passed in under 1.5 min.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: sncosmo-salt-mag-offset-0p27
+  symptom: mB from SNANA fits of sncosmo-based simulations is shifted relative to
+    the truth.
+  cause: sncosmo and SNANA differ by 0.27 mag in the SALT amplitude convention (MAG_OFFSET).
+  fix: Apply the 0.27 mag MAG_OFFSET when comparing or fitting; after the offset the
+    median fitted minus true mB is 0.002 mag for both tools.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: skysurvey-visit-time-single-precision
+  symptom: Visit times from skysurvey 1.4.5 lose precision when written as MJD.
+  cause: skysurvey 1.4.5 returns visit times in single precision.
+  fix: Cast the visit times to double precision before writing MJD.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: sncosmo-model-cache-home-download
+  symptom: A sncosmo version check downloads about 116 MB of model files into ~/.astropy/cache.
+  cause: sncosmo stores its downloaded model files in the default astropy cache under
+    the home directory.
+  fix: Point the cache to /projects or /work before running the version check.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: batch-single-node-true-sbatch-n-typeerror
+  symptom: 'Setting BATCH_SINGLE_NODE: True (LCFIT or BIASCOR, SNANA v12_02h-60-g081cd039)
+    submits CPU0000_JOBLIST_*.BATCH, then submit_batch_jobs.py crashes with ''TypeError:
+    cannot unpack non-iterable NoneType object'' at submit_prog_base.py:1242; Pippin
+    then aborts with ''MERGE.LOG was not created, job died on submission'' and leaves
+    an orphan Slurm job queued.'
+  cause: 'parse_batch_info() appends '' -n {n_core}'' to config_prep[''batch_command'']
+    ("sbatch -n 60"), but update_slurm_pid_list() checks ''if batch_command != SBATCH_COMMAND
+    : return'' ("sbatch -n 60" != "sbatch"), so it returns None instead of (slurm_pid_list,
+    slurm_job_name_list).'
+  fix: 'Do not set BATCH_SINGLE_NODE: True on SNANA v12_02h. Use standard multi-job
+    SBATCH_DEFAULT.TEMPLATE or SBATCH_SHIFTER_SHARED_NOUSERSITE.TEMPLATE with right-sized
+    worker counts and a short BATCH_WALLTIME (00:30:00 to 02:30:00) for fast Perlmutter
+    shared-queue backfill. Verified 2026-12-21 in LSST_EXOTIC_WCDM_M08_SMALL and LSST_EXOTIC_WCDM_M12_SMALL.'
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: delta-snana-stash-pop-conflict-steffen
+  symptom: '`git stash pop` fails with a conflict on src/sntools_spline.h and src/sntools_zPDF_spline.h
+    after a fast forward merge of the developers'' SNANA update'
+  cause: The developers changed blanks on the same lines that carry the local edit
+    (GSL_INTERP_STEFFENxxx to GSL_INTERP_STEFFEN).
+  fix: Run `git checkout -- <the two files>`, merge, then re-make the edit with `sed
+    -i 's/^#define GSL_INTERP_STEFFENxxx/#define GSL_INTERP_STEFFEN/'` and check that
+    both files contain the line.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: snana-bin-program-count-changed-v12-02i
+  symptom: The new build has 10 programs in bin instead of 15, so a check that the
+    count matches the previous build fails
+  cause: Since v12_02i the developers no longer build sntable_dump.exe, sntable_combine.exe,
+    SIMSED_extractSpec.exe, SIMSED_check.exe and SIMSED_rebin.exe (stated at the top
+    of src/Makefile.am). sntable_dump.py no longer calls C code, and one SIMSED_operation
+    script replaces the three SIMSED programs.
+  fix: Check the ten remaining programs by name. Any script that still calls one of
+    the five removed .exe names must be changed.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: hostgal-sb-fluxcal-not-noise-host-light
+  symptom: The variance added by host light (difference of FLUXCALERR^2 between a
+    run with and a run without host magnitudes) is 2.3 times (median; up to 2.76)
+    the product of the header surface brightness, the PSF area and the zero-point
+    factor.
+  cause: The noise uses the host flux inside a circle of radius 2 PSF sigma (area
+    4 pi sigma^2; interp_GALMAG_HOSTLIB at the PSF of the epoch, then SQSIG_HOST_PHOT
+    = fluxgal_pe, i.e. photo-electron noise of that flux). The header value is the
+    mean over a larger circle, sigma = HOSTLIB_SBRADIUS/2 with default HOSTLIB_SBRADIUS
+    = 1.2 arcsec (area 4.52 square arcsec). For compact hosts the smaller circle has
+    the higher mean.
+  fix: 'To know the host light that entered the noise, take it from the data: (err_with^2
+    - err_without^2) / 10^(0.4 (ZP_FLUXCAL - ZPT)). Do not derive it from the header
+    surface brightness.'
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: host-galmag-restore-bug-default
+  symptom: Host light under the SN differs between builds; with the old behaviour
+    sim.log prints "Restore GALMAG bug related to FGAL_TOT calculation."
+  cause: get_GALFLUX_HOSTLIB normalised every Sersic profile with the table entry
+    of the last index (n = 0.15). RESTORE_BUG_GALMAG defaulted to true from 9 October
+    2026 (commit aa057b1e), and defaults to false (corrected, interpolation in 1/n)
+    since 30 October 2026 in the TD build. A personal checkout at v12_02d-95-g644042fa
+    still restores the old behaviour by default.
+  fix: For host-noise work, use the TD build (v12_02h-60-g081cd039 or later) and check
+    sim.log for the "Restore GALMAG bug" line. A pilot run from 21 December does not
+    have the corrected behaviour. Do not read the source in a personal checkout as
+    if it were the build that ran.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: sacct-date-range-too-wide
+  symptom: '`sacct -S 2026-11-01 -E 2026-12-08 ...` returns no rows, exit code 1,
+    and prints "Too wide of a date range in query" on the error stream'
+  cause: The requested sacct date range is too wide for a single query
+  fix: Query in windows of ten days and join the rows, dropping repeated job numbers
+    (a job that spans two windows is listed twice)
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: perlmutter-shared-snana-build-replaced-in-place
+  symptom: Results from a test run on 20 December used v12_02h-60-g081cd039, but on
+    23 December $SNANA_DIR/bin held v12_02i-7-gf5a8d578 (built 22 December 09:09),
+    with different checksums for snlc_sim.exe, SALT2mu.exe and wfit.exe; no copy of
+    the older programs remained.
+  cause: The shared SNANA build on Perlmutter is replaced in place and older programs
+    are not kept.
+  fix: Record the SHA-256 of every program with each run. Before comparing a new arm
+    with stored results from another date, re-simulate one stored realization and
+    compare every column of the header and photometry tables, re-fit it with the pinned
+    fitter and compare the fit tables, and re-run BBC and cosmology for the stored
+    arms. Take all arms of the comparison from the same run.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: salt2mu-repeated-key-exceeds-limit
+  symptom: SALT2mu stops in its parser with "2 'u13=' keys exceeds limit=1"
+  cause: The same key appears twice in the SALT2mu input file, and the parser allows
+    only one occurrence.
+  fix: Replace the duplicate line so the key appears once, or give the key on the
+    command line. A parse test with a nonexistent data file takes about one second
+    and catches the problem.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: true-type-from-template-index
+  symptom: Events selected as true SNe Ia by `SIM_TEMPLATE_INDEX == 0` include non-Ia
+    events (for example, 10 of 148,439 LSST type-11 events have index 0)
+  cause: '`SIM_TEMPLATE_INDEX == 0` is not a reliable identifier of true SN Ia; non-Ia
+    types can also carry index 0.'
+  fix: Select true SNe Ia with the `SIM_GENTYPE` column instead of `SIM_TEMPLATE_INDEX`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: wfit-default-grid-truncates-posterior-2
+  symptom: With w0 in [-2, 0] and wa in [-4, 4] (91 nodes each), 34 of 575 WFIT evolving-model
+    fits of subsamples of about 1,200 to 1,500 SNe had a FoM more than 2% too high
+    (up to 27.8%); full samples of about 5,800 were not affected
+  cause: Part of the probability lies outside the default w0/wa box at low w0 and
+    high wa, so the posterior is cut off and the FoM is biased high
+  fix: Set the ranges on the command line with -wmin -wmax -wamin -wamax -wsteps -wasteps
+    (supported by the frozen v12_02b-8 program), keeping the original nodes inside
+    the new grid; [-4, 0.8] for w0 and [-10.04, 10.04] for wa were sufficient in this
+    case
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: opt-sncid-list-5-prior-width-equals-fit-error
+  symptom: 'Unperturbed refits with FLAG_USE_SAME_EVENTS: 5 (Pippin) differ from the
+    nominal fits: the fitted stretch uncertainty is about 0.7 times the nominal one,
+    and 75 (LSST) and 113 (joint) fits per realization are lost, 1 to 2% (cause of
+    the loss not found).'
+  cause: OPT_SNCID_LIST = 5 reads the nominal fit (FITINI_LIST_FILE, SET_PRIOR_FITPAR_SIG,
+    CHI2_PRIOR_SNCID_FILE) and adds a Gaussian prior on peak date, x0, stretch, colour
+    and, for photometric-redshift fits, redshift (centre zHD, width zHDERR). The width
+    equals the nominal fitted error times SCALE_SIGMA = 1.0, with lower limits 0.01
+    (peak date), 0.2 (stretch, 0.03/0.15), 0.01 (colour, 0.03/3.1), 0.03 (x0) and
+    0.02 (redshift). A prior as wide as the error shrinks the error by 1/sqrt(2) =
+    0.71. The source comment says the scale is not well tuned. An invalid prior aborts
+    the job; it does not drop events.
+  fix: 'For systematics, measure the prior''s effect before relying on it: one perturbation,
+    a few realizations, refit with the event list only and compare the response vectors.
+    Reference the responses to an unperturbed refit with the same priors, never to
+    the nominal fit. In a paper, state which parameters carry the prior, its centre,
+    its width and the lower limits. Measured for the Euclid forecast (five realizations,
+    six directions, widths 2 and 3 with DEBUG_FLAG): no growth of the responses towards
+    the prior-limited factors.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: snlc-fit-wider-priors-drop-events
+  symptom: Events are skipped during refits with widened priors, logged as `PHOTOZ=...
+    is outside range for i-band (ITER=1) => SKIP`; about 1.0 to 1.3% of events are
+    lost per wider-prior set, and only 87 to 89% of the sample is common to 16 such
+    sets.
+  cause: DEBUG_FLAG bit 2 (x2) or bit 4 (x3) widens the OPT_SNCID_LIST bit 4 Gaussian
+    priors. The band list is forced from the nominal fit, so after the first iteration
+    a wider prior moves the redshift a few 0.001 outside the valid range of a forced
+    band, and the event is dropped.
+  fix: Plan for the event loss by building the common event list over all sets before
+    the BBC fits. The wider priors can be used as a cheap test of whether refit priors
+    limit systematic responses.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: wfit-constant-w-width-grid-dependence
+  symptom: Constant-w width (about 0.021 with a CMB prior) is 0.8% too large on average
+    with 201 w values over -2 to 0, ranging from -2.4% to +1.1% for single fits; the
+    figure of merit built from widths shifts with grid choice
+  cause: The default uncertainty is half the 68% interval found by interpolating the
+    cumulative marginal distribution on the grid (-sig_type 68), so widths carry a
+    grid error even when the mean is stable to 0.00001
+  fix: 'Use a finer grid: 801 w values agree with 1,601 within 0.10%, and 1,601 with
+    3,201 within 0.05%. Used: -wsteps 1601 -omsteps 401 -ommin 0.20 -ommax 0.45'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: bbc-cid-select-drops-events-without-5d-bias-correction
+  symptom: BBC with `cid_select_file` and `CUTWIN NONE` still drops events (0 to 5
+    of about 2,900 per fit), and the dropped events differ when the fitted parameters
+    differ.
+  cause: Events without a 5D bias correction are rejected regardless of the cid selection
+    list.
+  fix: 'For responses defined as differences on identical events, run BBC twice: first
+    with the list, then with the list cut to the events accepted in every fit (as
+    done in `validation/bbc.py` of the Euclid project).'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: perlmutter-interactive-qos-job-limit
+  symptom: A third `salloc -q interactive` fails with `QOSMaxSubmitJobPerUserLimit`.
+  cause: The Perlmutter interactive queue allows only two jobs per user.
+  fix: Run the work as a restartable batch job in the debug queue (up to 8 nodes,
+    30 minutes) instead of a third interactive allocation.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: perlmutter-stored-biascor-dev-shm-path
+  symptom: Stored BBC input files from the December validation reference bias-correction
+    tables under `/dev/shm/...`, which no longer exist.
+  cause: The stored input files point to copies in `/dev/shm` that have since been
+    removed.
+  fix: Substitute the `simfile_biascor=` line from the production input when repeating
+    such a fit.
+  scope: perlmutter
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: ddlr-direction-missing-cos-dec
+  symptom: 'Host directional light radius distance (DDLR) differs from an exact calculation,
+    increasingly at high declination: median 0.07 percent at declination 6 degrees,
+    0.4 at 15, 1.4 at 27, 3.7 at 43, 7.9 at 60 (axis ratio 0.5); at 43 degrees 1.7
+    percent of cases cross DDLR = 4.'
+  cause: 'GEN_SNHOST_DDLR in sntools_host.c takes the direction from differences of
+    right ascension and declination without the cosine: tan(phi used) = tan(phi true)
+    cos(DEC).'
+  fix: 'Suggested change: VEC_SN[0] = (RA_SN - RA_GAL) * cos(DEC_GAL*RADIAN). DES
+    deep fields lie at low declination, so the effect there is at most 0.014.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: snana-sim-repeated-sky-positions
+  symptom: A host match on simulated supernovae shows far too many wrong matches (about
+    20 percent at first look).
+  cause: About 35 percent of the simulated supernovae shared a sky position with another
+    one, because positions are drawn from the host library, so several supernovae
+    sit on one galaxy field.
+  fix: Keep one supernova per sky position before any test that uses positions (7,933
+    left of 43,409 in the verified case). A guard, check 50 in the private analysis
+    registry, verifies this.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: bbc-bias-correction-sim-cosmology-dependence
+  symptom: Recovery of the input w is exact at w = -1 (25 samples, mean -1.0002, 0.03
+    standard errors off), but 10 samples simulated at w = -0.8 return -0.845, 7.5
+    standard errors off.
+  cause: The bias correction simulation was made at w = -1. Setting the reference
+    w of BBC to the fitted value moves the mean by only 0.002, so the dependence enters
+    through the bias correction simulation, not the reference.
+  fix: 'Perform a true iteration: simulate the bias correction at the fitted cosmology,
+    then fit again. Always test at a second input value, since a test at one input
+    cannot reveal this.'
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: bbc-salt2mu-ignores-mb-column
+  symptom: A change planted in the mB column of a FITRES table or of a bias correction
+    table leaves the distances and w unchanged to the last digit.
+  cause: SALT2mu.c of the pinned SNANA (lines 9091 to 9094) sets mB = -2.5 log10(x0)
+    and never reads the mB column.
+  fix: To test a magnitude offset, change x0 (x0 times 10^(-0.4 dm)); check from the
+    stage records that a planted change moves the result before using it as a test.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: shared-events-requires-equal-generated-total
+  symptom: "Bias correction simulations made with the same seed at w = \u22121 and\
+    \ w = \u22120.85 share no events, so the noise of a difference between them does\
+    \ not cancel."
+  cause: "The submit script sets the generated total from the volume of each cosmology\
+    \ (26,518 per unit at w = \u22121, 24,070 at \u22120.8454), and the simulation\
+    \ draws one random identifier per generated event before the first event (init_CIDRAN).\
+    \ The seed sync of the manual does not cover this."
+  fix: Choose the size per part so that the generated total is equal; then 99.2 percent
+    of the supernovae are the same (same identifier and library entry), only the distance
+    changes and the selection is applied again. Noise of the difference in w fell
+    from 0.0057 to 0.0030 at 119,000 rows. BBC has no key that reweights or shifts
+    a table to another cosmology.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: 1d-bias-correction-biases-beta-and-w
+  symptom: A reduced BBC path with a 1D correction returns w high by +0.018 to +0.062
+    on samples where the 5D correction recovers the input; beta 2.26 where the 5D
+    route finds 2.89 (simulated 2.87), alpha 0.188 against 0.152.
+  cause: The 1D correction itself, with either a small or a full table; the binned
+    distances tilt by about +0.05 mag at z = 0.06 and -0.05 at z = 1.09.
+  fix: Never grade a 1D path against the input; grade against its measured expectation
+    for the same configuration, or use the 5D correction. The size depends on the
+    selection (larger for a signal to noise cut of 30).
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: genopt-global-overrides-version-options
+  symptom: A simulation was made with the wrong cosmology; the check of the truth
+    columns before the fits caught it.
+  cause: GENOPT_GLOBAL wins over the options of a version.
+  fix: A cosmology that is set per version must not also stand in the global block.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: salt3-band-edge-drop-bbc-redshift-cells
+  symptom: A control sample fails a shape test of its binned distances; a step of
+    0.011 mag stays (9.4 errors in five new samples).
+  cause: Where a band leaves the SALT3 fit (for the DES bands, g at z = 0.379 and
+    r at z = 0.839) the fitted brightness drops abruptly (0.026 and 0.056 mag), and
+    the redshift cells of the BBC bias correction smooth over the drop.
+  fix: Run BBC separately on the three redshift ranges with cells of 0.025 and put
+    the zero points back; this repaired three control samples (chi square 84 to 29,
+    47 to 33, 38 to 22 for 18 bins).
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: bias-correction-sim-noise-moves-cosmology
+  symptom: A second iteration step gave mixed changes; two rules had compared bias
+    correction simulations without a term for their own noise.
+  cause: A test with random halves showed that one bias correction simulation of nominal
+    DES size moves (w0, wa) of a simulated sample ten times the size of DES by about
+    1.1 fit errors.
+  fix: Measure the noise of the bias correction simulation before grading differences
+    of that size, and size the bias correction simulation to the data sample.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: delta-four-node-fit-not-starting
+  symptom: A set of fits that needs four nearly empty nodes does not start. One part
+    of 240 took 51 minutes against 30.
+  cause: For the long part, one slow node. The cause of the wait is not stated.
+  fix: Split the work into two jobs of two nodes each; these do start. Keep a margin
+    inside the one hour limit.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: snlc-fit-vis-band-zfit-zerr-above-1-18-abort
+  symptom: The standard snlc_fit.exe aborts in the fit that includes the VIS band,
+    in checkLamRange_SEDMODEL, when fitted redshift plus its error is above 1.18.
+  cause: Not stated beyond the function and the threshold. The production fits had
+    used a patched fitter that bounds the redshift.
+  fix: Use the same patched, pinned fitter for a rerun as for the production (v12_02b-25-BF6BOUND2),
+    or see the LSST-V lambda range abort entry for routes without a patch.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: create-covariance-write-factorized-no-covtot-inv
+  symptom: '`create_covariance.py` with `--write_factorized` writes no `covtot_inv`.'
+  cause: not stated
+  fix: Refits must give `wfit` the factorized file with `-mucovtot_factorized_file`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: delta-nodes-draining-kill-task-failed
+  symptom: The fits of a run were cut in the middle; nodes showed the state draining
+    with the reason "Kill task failed" from 19:10 UTC on 16 December 2026.
+  cause: A fault of the site, not of the run.
+  fix: Not stated as a repair. Check the health of the site before any job; the second
+    try waited for a healthy site.
+  scope: delta
+  status: unverified
+  source: snana-knowledge/gotchas.md (auto ingested 2026-12-24)
+- id: pippin-cached-yaml-not-updated
+  symptom: A fix made to the source YAML does not change the behaviour of the rerun
+    pipeline stage.
+  cause: Pippin copies YAML files into its output staging directory at runtime and
+    uses that cached copy, so the source edit is not picked up if a prior copy exists.
+  fix: Diff the source YAML against the cached copy in the stage's staging directory.
+    Apply the fix to the cached copy, or force a rerun of that stage.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/skill_pipeline-debug.md (auto ingested 2026-12-24)
+- id: slurm-oom-kill
+  symptom: Stage log from the failed job contains `OOM` or `Killed`.
+  cause: The batch job ran out of memory.
+  fix: Increase `BATCH_MEM` or reduce `BATCH_NCORE` in the config.
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/skill_pipeline-debug.md (auto ingested 2026-12-24)
+- id: slurm-walltime-timeout
+  symptom: Stage log contains `TIMEOUT` or `DUE TO TIME LIMIT`.
+  cause: The batch job exceeded its Slurm walltime limit.
+  fix: Increase `BATCH_WALLTIME` in the config.
+  scope: slurm
+  status: unverified
+  source: snana-knowledge/skill_pipeline-debug.md (auto ingested 2026-12-24)
+- id: bbc-sigint-abort
+  symptom: BBC aborts with a `sigint` error.
+  cause: The `sigint_fix` option is used, but it does not exist.
+  fix: Use `sigmb_biascor` instead of `sigint_fix`.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/skill_pipeline-debug.md (auto ingested 2026-12-24)
+- id: missing-salt2-pdf-2
+  symptom: Missing SALT2 PDF files.
+  cause: The `SALT2_INFO` path in the sim input file does not point to the correct
+    location.
+  fix: Verify the `SALT2_INFO` path in the sim input file.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/skill_pipeline-debug.md (auto ingested 2026-12-24)
+- id: hostlib-dztol-too-tight-2
+  symptom: Host library matching fails on redshift tolerance (`HOSTLIB_DZTOL`).
+  cause: The `HOSTLIB_DZTOL` tolerance is too tight.
+  fix: Loosen the tolerance in the HOSTLIB config.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/skill_pipeline-debug.md (auto ingested 2026-12-24)
+- id: biascor-sample-too-small
+  symptom: Biascor sample is too small.
+  cause: The simulation size is too small or the selection cuts are too strict.
+  fix: Increase the sim size or loosen the selection cuts.
+  scope: universal
+  status: unverified
+  source: snana-knowledge/skill_pipeline-debug.md (auto ingested 2026-12-24)
