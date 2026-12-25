@@ -35,6 +35,17 @@ and no entries, and a copy left under ``knowledge/notes/`` by an older run is de
 A section that holds the marker ``<!-- sync: private -->`` is dropped in the same way,
 without a model call.
 
+Private rules: the file ``$SYNC_RULES`` (default ``sync_rules.txt`` in the knowledge
+folder, so that it travels with the notes and is never ingested itself) holds one rule
+per line; ``#`` starts a comment:
+  ``exclude-file: name.md``       one more file that is never read
+  ``drop-heading: REGEX``         drop a section whose heading line matches
+  ``drop-text: REGEX``            drop a section whose text matches anywhere
+  ``replace: REGEX => TEXT``      rewrite the cleaned note and the entries
+  ``block: TERM``                 one more term for the safety check
+Matching ignores case. Dropped sections cost no model call. A line that cannot be
+read stops the run, so that a broken rule never lets a section through.
+
 Two ways to ask the model, chosen with ``$SYNC_LLM``:
   * ``api``: the ``anthropic`` Python package with ``ANTHROPIC_API_KEY``.
   * ``claude-cli``: the ``claude`` program in print mode, which uses the login of that
@@ -103,6 +114,8 @@ RETRY_WAIT = float(os.environ.get("SYNC_RETRY_WAIT", "5"))
 # removes these two short of editing this line.
 ALWAYS_EXCLUDED = ("active_work.md", "sessions_log.md")
 PRIVATE_MARKER_RE = re.compile(r"<!--\s*sync:\s*private\s*-->", re.I)
+RULES_FILE = Path(os.environ.get("SYNC_RULES") or KNOWLEDGE_DIR / "sync_rules.txt").expanduser()
+RULE_KINDS = ("exclude-file", "drop-heading", "drop-text", "replace", "block")
 
 # Files whose sections may yield entries.yaml failure modes (by output note name).
 ENTRY_SOURCES = {"gotchas", "skill_pipeline-debug"}
@@ -165,14 +178,64 @@ The entries must obey the same removal rules as the note."""
 # --------------------------------------------------------------------------- sources
 
 
+_rules = None
+
+
+def load_rules() -> dict:
+    """Read the private rules file once. Any line that cannot be read stops the run."""
+    global _rules
+    if _rules is not None:
+        return _rules
+    rules: dict = {k: [] for k in RULE_KINDS}
+    if RULES_FILE.is_file():
+        for n, line in enumerate(RULES_FILE.read_text(encoding="utf-8").splitlines(), 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            kind, sep, value = line.partition(":")
+            kind, value = kind.strip().lower(), value.strip()
+            try:
+                if not sep or kind not in RULE_KINDS or not value:
+                    raise ValueError("unknown kind or empty rule")
+                if kind in ("drop-heading", "drop-text"):
+                    rules[kind].append(re.compile(value, re.I))
+                elif kind == "replace":
+                    pattern, arrow, text = value.partition("=>")
+                    if not arrow or not pattern.strip():
+                        raise ValueError("replace needs 'REGEX => TEXT'")
+                    rules[kind].append((re.compile(pattern.strip(), re.I), text.strip()))
+                else:
+                    rules[kind].append(value)
+            except (ValueError, re.error) as exc:  # never echo the rule itself
+                raise SystemExit(f"ERROR: {RULES_FILE.name} line {n}: {type(exc).__name__}; fix the rule and run again")
+    _rules = rules
+    return rules
+
+
 def excluded_names() -> set[str]:
     """Lower case file names that are never read, the two fixed ones always among them."""
     names = {n.lower() for n in ALWAYS_EXCLUDED}
-    for raw in re.split(r"[,:\s]+", os.environ.get("SYNC_EXCLUDE", "")):
+    more = re.split(r"[,:\s]+", os.environ.get("SYNC_EXCLUDE", "")) + load_rules()["exclude-file"]
+    for raw in more:
         raw = raw.strip().lower()
         if raw:
             names.add(raw if raw.endswith(".md") else raw + ".md")
     return names
+
+
+def is_private_section(text: str) -> bool:
+    """True for a section that carries the marker or meets a drop rule."""
+    if PRIVATE_MARKER_RE.search(text):
+        return True
+    rules = load_rules()
+    heading = text.lstrip().splitlines()[0] if text.strip() else ""
+    return any(r.search(heading) for r in rules["drop-heading"]) or any(r.search(text) for r in rules["drop-text"])
+
+
+def apply_replacements(text: str) -> str:
+    for pattern, new in load_rules()["replace"]:
+        text = pattern.sub(new, text)
+    return text
 
 
 def is_excluded(filename: str) -> bool:
@@ -354,7 +417,7 @@ def call_llm(name: str, text: str, want_entries: bool) -> dict:
 
 
 def load_scrub_terms() -> list[str]:
-    terms = ["ayanmitr"]
+    terms = ["ayanmitr"] + list(load_rules()["block"])
     if SCRUB_TERMS_FILE.exists():
         for line in SCRUB_TERMS_FILE.read_text().splitlines():
             line = line.strip()
@@ -389,7 +452,7 @@ def safety_problems(text: str, terms: list[str]) -> list[str]:
 
 
 def clean_value(v) -> str:
-    return shorten_paths(str(v if v is not None else "")).strip()
+    return apply_replacements(shorten_paths(str(v if v is not None else ""))).strip()
 
 
 # --------------------------------------------------------------------------- main
@@ -411,13 +474,13 @@ def main() -> int:
     cache = load_cache()
     terms = load_scrub_terms()
     mode = llm_mode()
-    skipped = sorted(n for n in excluded_names() if (KNOWLEDGE_DIR / n).is_file())
+    skipped = sorted(p.name for p in KNOWLEDGE_DIR.glob("*.md") if is_excluded(p.name)) if KNOWLEDGE_DIR.is_dir() else []
     marked = 0
     plan: list[tuple[str, int, str, bool, str]] = []  # (name, idx, text, want_entries, key)
     for name, path in files:
         want = name in ENTRY_SOURCES
         for i, sec in enumerate(split_sections(path.read_text(encoding="utf-8", errors="replace"))):
-            if PRIVATE_MARKER_RE.search(sec):
+            if is_private_section(sec):
                 marked += 1
                 continue
             plan.append((name, i, sec, want, cached_key(cache, name, sec, want)))
@@ -426,7 +489,7 @@ def main() -> int:
     print(
         f"{len(files)} source files, {len(plan)} sections, {len(todo)} need an LLM call "
         f"(model {MODEL}, through {mode}); {len(skipped)} files excluded by rule, "
-        f"{marked} sections marked private."
+        f"{marked} sections dropped as private (marker or rule)."
     )
     if args.dry_run:
         for name, i, sec, _, _ in todo:
@@ -468,7 +531,7 @@ def main() -> int:
             res = cache.get(k)
             if res is None:
                 continue  # failed this run; reported above
-            note = shorten_paths(res.get("note", ""))
+            note = apply_replacements(shorten_paths(res.get("note", "")))
             probs = safety_problems(note, terms)
             if probs:
                 withheld.append(f"{name}.md section {i} note: {', '.join(probs)}")
@@ -522,8 +585,11 @@ def main() -> int:
 
     summary = [
         f"* Source files: {len(files)}; sections: {len(plan)}; new LLM calls this run: {len(todo)} (model `{MODEL}`, through `{mode}`)",
-        f"* Files excluded by rule (never published): {', '.join(f'`{n}`' for n in skipped) or 'none present'}",
-        f"* Sections dropped by the private marker: {marked}",
+        # The summary goes into a public pull request: name only the two fixed files.
+        f"* Files excluded by rule (never published): {', '.join(f'`{n}`' for n in ALWAYS_EXCLUDED)}"
+        f" and {sum(1 for n in skipped if n.lower() not in ALWAYS_EXCLUDED)} more named by private settings"
+        f" ({len(skipped)} present in the notes folder)",
+        f"* Sections dropped as private (marker or rule in the notes folder): {marked}",
         f"* Notes files written: {len(written)}",
         f"* Auto ingested unverified entries: {added}",
         f"* Sections withheld by the safety check: {len(withheld)}",

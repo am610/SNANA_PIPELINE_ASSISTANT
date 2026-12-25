@@ -67,7 +67,7 @@ def world(tmp_path, monkeypatch):
         "SNANA_SKILL_FILES": str(tmp_path / "no_such_skill" / "SKILL.md"),
     }
     for k in ("REPO", "SYNC_PYTHON", "SYNC_ENV", "SYNC_LLM", "SYNC_MODEL", "SYNC_EXCLUDE", "SYNC_CACHE_DIR",
-              "SYNC_CACHE_MODELS", "SYNC_CLAUDE_BIN", "SYNC_REPO_ROOT", "SYNC_SCRUB_TERMS", "ANTHROPIC_API_KEY",
+              "SYNC_CACHE_MODELS", "SYNC_RULES", "SYNC_CLAUDE_BIN", "SYNC_REPO_ROOT", "SYNC_SCRUB_TERMS", "ANTHROPIC_API_KEY",
               "SNANA_KNOWLEDGE_DIR", "PYTHONPATH"):
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():

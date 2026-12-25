@@ -111,7 +111,7 @@ BODY=$LOGDIR/pr_body_$STAMP.md
     cat "$REPORT"
     echo
     echo "### Never published"
-    echo "The working notes and the session log (\`active_work.md\`, \`sessions_log.md\`) are excluded by a rule in \`scripts/ingest_claude_knowledge.py\`; a section that holds the marker \`<!-- sync: private -->\` is dropped as well."
+    echo "The working notes and the session log (\`active_work.md\`, \`sessions_log.md\`) are excluded by a rule in \`scripts/ingest_claude_knowledge.py\`; a section that holds the marker \`<!-- sync: private -->\` or meets a rule of the private rules file in the notes folder is dropped as well."
     echo
     echo "### Review before merging (this repository is public)"
     echo "* Skim \`knowledge/notes/\` for unpublished results, private names, or anything you do not want public."

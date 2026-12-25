@@ -73,7 +73,7 @@ def sandbox(tmp_path, monkeypatch):
         "SYNC_RETRY_WAIT": "0",
         "STUB_LOG": str(log),
     }
-    for k in ("SYNC_EXCLUDE", "SYNC_MODEL", "SYNC_CACHE_MODELS", "ANTHROPIC_API_KEY"):
+    for k in ("SYNC_EXCLUDE", "SYNC_RULES", "SYNC_MODEL", "SYNC_CACHE_MODELS", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
@@ -156,6 +156,53 @@ def test_private_marker_drops_the_section_without_a_call(sandbox, monkeypatch):
     assert "MARKEDPRIVATE" not in "".join(c["prompt"] for c in calls(sandbox))
     text = (sandbox["repo"] / "knowledge" / "notes" / "pippin.md").read_text()
     assert "MARKEDPRIVATE" not in text and "A topic note." in text
+
+
+def test_private_rules_file(sandbox, monkeypatch, capsys):
+    with open(sandbox["notes"] / "pippin.md", "a") as f:
+        f.write("\n## Front desk build fails\nInternal tooling.\n"
+                "\n## A lesson\nVerified in a run of PROJECTX. It FAILS.\n"
+                "\n## Mixed\nA lesson and the budget of PROJECTX: DROPWORD.\n"
+                "\n## Leak\nThis names RULEBLOCKED.\n")
+    write(sandbox["notes"] / "Plans.md", "# Plans\nEXCLUDEDBYRULE.\n")
+    write(sandbox["notes"] / "sync_rules.txt",
+          "# private rules\nexclude-file: plans.md\ndrop-heading: front desk\n"
+          "drop-text: dropword\nreplace: \\bPROJECTX\\b => a private analysis\nblock: ruleblocked\n")
+    mod, status = run(monkeypatch)
+    assert status == 0
+    sent = "".join(c["prompt"] for c in calls(sandbox))
+    for word in ("EXCLUDEDBYRULE", "Internal tooling", "DROPWORD"):
+        assert word not in sent
+    out_dir = sandbox["repo"] / "knowledge" / "notes"
+    assert not (out_dir / "plans.md").exists() and not (out_dir / "sync_rules.md").exists()
+    text = (out_dir / "pippin.md").read_text()
+    assert "Verified in a run of a private analysis." in text
+    assert "PROJECTX" not in text and "RULEBLOCKED" not in text
+    out = capsys.readouterr().out
+    assert "Sections dropped as private (marker or rule in the notes folder): 2" in out
+    assert "Sections withheld by the safety check: 1" in out
+    # The summary is public: it counts the file named by a private rule, without its name.
+    assert "`active_work.md`, `sessions_log.md` and 1 more named by private settings (3 present" in out
+    assert "plans" not in out.lower()
+
+
+def test_replacement_rule_reaches_the_entries(sandbox, monkeypatch):
+    with open(sandbox["notes"] / "gotchas.md", "a") as f:
+        f.write("\n## Third\nIt FAILS in PROJECTX.\n")
+    write(sandbox["notes"] / "sync_rules.txt", "replace: \\bFAILS\\b => stops\n")
+    run(monkeypatch)
+    entries = yaml.safe_load((sandbox["repo"] / "knowledge" / "entries.yaml").read_text())
+    assert [e["symptom"] for e in entries if e["id"].startswith("stub")] == ["it stops", "it stops"]
+
+
+@pytest.mark.parametrize("bad", ["drop-heading: (unclosed", "replace: no arrow", "unknown-kind: x", "no colon here"])
+def test_broken_rule_stops_the_run_before_any_call(sandbox, monkeypatch, capsys, bad):
+    write(sandbox["notes"] / "sync_rules.txt", bad + "\n")
+    with pytest.raises(SystemExit) as stop:
+        run(monkeypatch)
+    assert "sync_rules.txt line 1" in str(stop.value) and bad not in str(stop.value)
+    assert calls(sandbox) == []
+    assert (sandbox["repo"] / "knowledge" / "notes" / "active_work.md").exists()
 
 
 # ----------------------------------------------------------------- the claude program
