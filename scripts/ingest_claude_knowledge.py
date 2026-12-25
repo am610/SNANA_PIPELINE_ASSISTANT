@@ -4,7 +4,8 @@
 Sources (private, on the maintainer's machine):
   * every ``*.md`` file in ``$SNANA_KNOWLEDGE_DIR`` (default ``~/.claude/snana-knowledge``)
   * the Claude Code skill files listed in ``$SNANA_SKILL_FILES`` (colon separated;
-    default: the ``snana`` and ``pipeline-debug`` skills in ``~/.claude-pro/skills``)
+    default: the ``snana`` and ``pipeline-debug`` skills in ``~/.claude-pro/skills``,
+    or in ``~/.claude/skills`` when the first folder does not hold them)
 
 Outputs (public, committed through a reviewed pull request):
   * ``knowledge/notes/<name>.md``: a cleaned copy of every source file, which
@@ -27,6 +28,22 @@ paths are shortened, and any remaining secret-like string, email address or
 term from the private block list (``~/.config/snana-assistant/scrub_terms.txt``,
 one term per line) causes that section to be withheld and reported.
 
+Never published: ``active_work.md`` and ``sessions_log.md`` (working notes and the
+session log) are excluded by a rule in this script, and ``$SYNC_EXCLUDE`` (comma or
+colon separated file names) can only add to that list. An excluded file gets no note
+and no entries, and a copy left under ``knowledge/notes/`` by an older run is deleted.
+A section that holds the marker ``<!-- sync: private -->`` is dropped in the same way,
+without a model call.
+
+Two ways to ask the model, chosen with ``$SYNC_LLM``:
+  * ``api``: the ``anthropic`` Python package with ``ANTHROPIC_API_KEY``.
+  * ``claude-cli``: the ``claude`` program in print mode, which uses the login of that
+    program, so no key file is needed. It runs without tools and from an empty
+    temporary directory.
+  * unset: ``api`` when a key is in the environment and the package is installed,
+    else ``claude-cli``.
+Both ways share the system prompt, the parsing, the safety check and the cache.
+
 Usage::
 
     python scripts/ingest_claude_knowledge.py --dry-run     # list changed sections, no LLM calls
@@ -41,14 +58,18 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 from datetime import date
 from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+# SYNC_REPO_ROOT lets the tests, or a run from another checkout, write somewhere else.
+REPO_ROOT = Path(os.environ.get("SYNC_REPO_ROOT") or Path(__file__).resolve().parents[1]).expanduser()
 NOTES_DIR = REPO_ROOT / "knowledge" / "notes"
 ENTRIES_PATH = REPO_ROOT / "knowledge" / "entries.yaml"
 GENERATED_SOURCE_PREFIX = "snana-knowledge/"
@@ -56,15 +77,32 @@ PROMPT_VERSION = "1"  # bump to invalidate the cache when the prompt changes
 
 HOME = Path.home()
 KNOWLEDGE_DIR = Path(os.environ.get("SNANA_KNOWLEDGE_DIR", HOME / ".claude" / "snana-knowledge")).expanduser()
+# The skills live in ~/.claude-pro/skills on Perlmutter and in ~/.claude/skills on Delta.
+_SKILLS_ROOT = next(
+    (r for r in (HOME / ".claude-pro" / "skills", HOME / ".claude" / "skills") if (r / "snana" / "SKILL.md").is_file()),
+    HOME / ".claude-pro" / "skills",
+)
 DEFAULT_SKILLS = [
-    HOME / ".claude-pro" / "skills" / "snana" / "SKILL.md",
-    HOME / ".claude-pro" / "skills" / "pipeline-debug" / "SKILL.md",
+    _SKILLS_ROOT / "snana" / "SKILL.md",
+    _SKILLS_ROOT / "pipeline-debug" / "SKILL.md",
 ]
 CACHE_DIR = Path(os.environ.get("SYNC_CACHE_DIR", HOME / ".cache" / "snana-assistant-sync")).expanduser()
 SCRUB_TERMS_FILE = Path(
     os.environ.get("SYNC_SCRUB_TERMS", HOME / ".config" / "snana-assistant" / "scrub_terms.txt")
 ).expanduser()
 MODEL = os.environ.get("SYNC_MODEL", "claude-sonnet-5-5")
+# Cached results made with these other models are accepted too (comma separated), so a
+# change of model does not pay again for sections that are already done.
+CACHE_MODELS = [m.strip() for m in os.environ.get("SYNC_CACHE_MODELS", "").split(",") if m.strip()]
+LLM_CHOICE = os.environ.get("SYNC_LLM", "").strip().lower()
+CLAUDE_BIN = os.environ.get("SYNC_CLAUDE_BIN", "claude")
+CLI_TIMEOUT = int(os.environ.get("SYNC_CLI_TIMEOUT", "600"))
+RETRY_WAIT = float(os.environ.get("SYNC_RETRY_WAIT", "5"))
+
+# Files that never leave the private notes folder. SYNC_EXCLUDE adds names; nothing
+# removes these two short of editing this line.
+ALWAYS_EXCLUDED = ("active_work.md", "sessions_log.md")
+PRIVATE_MARKER_RE = re.compile(r"<!--\s*sync:\s*private\s*-->", re.I)
 
 # Files whose sections may yield entries.yaml failure modes (by output note name).
 ENTRY_SOURCES = {"gotchas", "skill_pipeline-debug"}
@@ -80,7 +118,10 @@ SECRET_PATTERNS = [
 ]
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 EMAIL_ALLOW = {"git@github.com", "noreply@anthropic.com"}
-SITE_PATH_RE = re.compile(r"(?<![\w$])/(?:global|pscratch|tmp/claude)[^\s`'\")\]>,;]*")
+# NERSC roots, then NCSA Delta roots (/projects/, /work/hdd/, /work/nvme/, /u/).
+SITE_PATH_RE = re.compile(
+    r"(?<![\w$])/(?:global|pscratch|tmp/claude|projects/|work/(?:hdd|nvme)/|u/)[^\s`'\")\]>,;]*"
+)
 
 SYSTEM_PROMPT = """You prepare private research notes for publication in a PUBLIC open source repository
 (an SNANA/Pippin pipeline diagnosis assistant). You receive one section of a markdown notes file.
@@ -117,18 +158,34 @@ per distinct failure mode, with exactly these keys:
   "symptom": what the user observes (exact error text where given)
   "cause": root cause as stated in the notes
   "fix": the concrete fix or workaround as stated in the notes
-  "scope": "universal" | "slurm" | "perlmutter"
+  "scope": "universal" | "slurm" | "perlmutter" | "delta"
 The entries must obey the same removal rules as the note."""
 
 
 # --------------------------------------------------------------------------- sources
 
 
+def excluded_names() -> set[str]:
+    """Lower case file names that are never read, the two fixed ones always among them."""
+    names = {n.lower() for n in ALWAYS_EXCLUDED}
+    for raw in re.split(r"[,:\s]+", os.environ.get("SYNC_EXCLUDE", "")):
+        raw = raw.strip().lower()
+        if raw:
+            names.add(raw if raw.endswith(".md") else raw + ".md")
+    return names
+
+
+def is_excluded(filename: str) -> bool:
+    return Path(filename).name.lower() in excluded_names()
+
+
 def source_files() -> list[tuple[str, Path]]:
-    """Return (note_name, path) pairs in a stable order."""
+    """Return (note_name, path) pairs in a stable order, without the excluded files."""
     out: list[tuple[str, Path]] = []
     if KNOWLEDGE_DIR.is_dir():
         for p in sorted(KNOWLEDGE_DIR.glob("*.md")):
+            if is_excluded(p.name):
+                continue
             out.append((p.stem, p))
     else:
         print(f"WARNING: knowledge dir not found: {KNOWLEDGE_DIR}", file=sys.stderr)
@@ -158,11 +215,21 @@ def split_sections(text: str) -> list[str]:
     return ["\n".join(s).strip("\n") for s in sections if "\n".join(s).strip()]
 
 
-def section_key(name: str, text: str, want_entries: bool) -> str:
+def section_key(name: str, text: str, want_entries: bool, model: str | None = None) -> str:
     h = hashlib.sha256()
-    h.update(f"{PROMPT_VERSION}|{MODEL}|{want_entries}|".encode())
+    h.update(f"{PROMPT_VERSION}|{model or MODEL}|{want_entries}|".encode())
     h.update(text.encode())
     return h.hexdigest()
+
+
+def cached_key(cache: dict, name: str, text: str, want_entries: bool) -> str:
+    """Key of a cached result for this section (any accepted model), else the key to fill."""
+    own = section_key(name, text, want_entries)
+    for model in [MODEL] + CACHE_MODELS:
+        k = section_key(name, text, want_entries, model)
+        if k in cache:
+            return k
+    return own
 
 
 # --------------------------------------------------------------------------- cache
@@ -197,38 +264,89 @@ def client():
     return _client
 
 
+def llm_mode() -> str:
+    """Return "api" or "claude-cli" from $SYNC_LLM, or pick one when it is unset."""
+    if LLM_CHOICE in ("api", "claude-cli"):
+        return LLM_CHOICE
+    if LLM_CHOICE:
+        raise SystemExit(f"ERROR: SYNC_LLM must be 'api' or 'claude-cli', not {LLM_CHOICE!r}")
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        try:
+            import anthropic  # noqa: F401
+
+            return "api"
+        except ImportError:
+            pass
+    return "claude-cli"
+
+
+def ask_api(user: str) -> str:
+    resp = client().messages.create(
+        model=MODEL,
+        max_tokens=8000,
+        system=SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": user}],
+    )
+    return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+
+
+def cli_command() -> list[str]:
+    """The print mode call: one answer, no tools, no customizations, nothing saved."""
+    return [
+        CLAUDE_BIN,
+        "-p",
+        "--safe-mode",  # no CLAUDE.md, memory, skills, hooks or plugins of the user
+        "--tools", "",  # no built in tools
+        "--strict-mcp-config",  # no MCP servers either
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--system-prompt", SYSTEM_PROMPT,
+        "--model", MODEL,
+        "--output-format", "text",
+    ]
+
+
+def ask_cli(user: str) -> str:
+    # An empty directory of its own, so that no project instruction file is read.
+    with tempfile.TemporaryDirectory(prefix="snana-sync-") as empty:
+        proc = subprocess.run(
+            cli_command(), input=user, cwd=empty, capture_output=True, text=True, timeout=CLI_TIMEOUT
+        )
+    if proc.returncode != 0:
+        raise RuntimeError(f"claude exited with status {proc.returncode}")
+    return proc.stdout
+
+
+def parse_reply(out: str, want_entries: bool) -> dict:
+    note = re.search(r"<note>(.*?)</note>", out, re.S)
+    ents = re.search(r"<entries>(.*?)</entries>", out, re.S)
+    if note is None:
+        raise ValueError("reply has no <note> block")
+    entries = []
+    if want_entries and ents and ents.group(1).strip():
+        raw = ents.group(1).strip()
+        raw = re.sub(r"^```(?:json|yaml)?\s*|\s*```$", "", raw)
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = yaml.safe_load(raw)  # entries cached before the JSON prompt
+        if isinstance(parsed, dict):
+            parsed = [parsed]
+        entries = [e for e in (parsed or []) if isinstance(e, dict)]
+    return {"note": note.group(1).strip(), "entries": entries}
+
+
 def call_llm(name: str, text: str, want_entries: bool) -> dict:
     task = "Extract entries: YES" if want_entries else "Extract entries: NO (leave <entries> empty)"
     user = f"File: {name}.md\n{task}\n\n--- SECTION START ---\n{text}\n--- SECTION END ---"
+    ask = ask_api if llm_mode() == "api" else ask_cli
     last_err: Exception | None = None
     for attempt in range(3):
         try:
-            resp = client().messages.create(
-                model=MODEL,
-                max_tokens=8000,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": user}],
-            )
-            out = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
-            note = re.search(r"<note>(.*?)</note>", out, re.S)
-            ents = re.search(r"<entries>(.*?)</entries>", out, re.S)
-            if note is None:
-                raise ValueError("reply has no <note> block")
-            entries = []
-            if want_entries and ents and ents.group(1).strip():
-                raw = ents.group(1).strip()
-                raw = re.sub(r"^```(?:json|yaml)?\s*|\s*```$", "", raw)
-                try:
-                    parsed = json.loads(raw)
-                except json.JSONDecodeError:
-                    parsed = yaml.safe_load(raw)  # entries cached before the JSON prompt
-                if isinstance(parsed, dict):
-                    parsed = [parsed]
-                entries = [e for e in (parsed or []) if isinstance(e, dict)]
-            return {"note": note.group(1).strip(), "entries": entries}
+            return parse_reply(ask(user), want_entries)
         except Exception as exc:  # network, rate limit, parse error
             last_err = exc
-            time.sleep(5 * (attempt + 1))
+            time.sleep(RETRY_WAIT * (attempt + 1))
     raise RuntimeError(f"LLM failed for a section of {name}: {last_err}")
 
 
@@ -292,14 +410,24 @@ def main() -> int:
 
     cache = load_cache()
     terms = load_scrub_terms()
+    mode = llm_mode()
+    skipped = sorted(n for n in excluded_names() if (KNOWLEDGE_DIR / n).is_file())
+    marked = 0
     plan: list[tuple[str, int, str, bool, str]] = []  # (name, idx, text, want_entries, key)
     for name, path in files:
         want = name in ENTRY_SOURCES
         for i, sec in enumerate(split_sections(path.read_text(encoding="utf-8", errors="replace"))):
-            plan.append((name, i, sec, want, section_key(name, sec, want)))
+            if PRIVATE_MARKER_RE.search(sec):
+                marked += 1
+                continue
+            plan.append((name, i, sec, want, cached_key(cache, name, sec, want)))
 
     todo = [p for p in plan if p[4] not in cache]
-    print(f"{len(files)} source files, {len(plan)} sections, {len(todo)} need an LLM call (model {MODEL}).")
+    print(
+        f"{len(files)} source files, {len(plan)} sections, {len(todo)} need an LLM call "
+        f"(model {MODEL}, through {mode}); {len(skipped)} files excluded by rule, "
+        f"{marked} sections marked private."
+    )
     if args.dry_run:
         for name, i, sec, _, _ in todo:
             print(f"  {name}.md section {i}: {len(sec)} chars")
@@ -307,6 +435,9 @@ def main() -> int:
     if len(todo) > args.max_calls:
         print(f"ERROR: {len(todo)} calls exceeds --max-calls {args.max_calls}", file=sys.stderr)
         return 3
+    if todo and mode == "claude-cli" and shutil.which(CLAUDE_BIN) is None:
+        print(f"ERROR: program not found: {CLAUDE_BIN} (set SYNC_CLAUDE_BIN, or SYNC_LLM=api)", file=sys.stderr)
+        return 2
 
     failures: list[str] = []
     if todo:
@@ -351,7 +482,7 @@ def main() -> int:
                     withheld.append(f"{name}.md section {i} entry: failed safety check")
                     continue
                 ent["id"] = re.sub(r"[^a-z0-9-]+", "-", ent["id"].lower()).strip("-")
-                if ent["scope"] not in ("universal", "slurm", "perlmutter"):
+                if ent["scope"] not in ("universal", "slurm", "perlmutter", "delta"):
                     ent["scope"] = "universal"
                 ent["status"] = "unverified"
                 ent["source"] = f"{GENERATED_SOURCE_PREFIX}{name}.md (auto ingested {res.get('first_seen', '')})"
@@ -364,8 +495,10 @@ def main() -> int:
         )
         (NOTES_DIR / f"{name}.md").write_text(header + "\n\n".join(parts) + "\n")
         written.add(f"{name}.md")
+    # Everything not written in this run goes, which also removes a copy of an
+    # excluded file that an older run left behind.
     for old in NOTES_DIR.glob("*.md"):
-        if old.name not in written:
+        if old.name not in written or is_excluded(old.name):
             old.unlink()
 
     # Rebuild generated entries, keeping hand curated ones and any that were promoted to verified.
@@ -388,7 +521,9 @@ def main() -> int:
         yaml.safe_dump(kept, f, sort_keys=False, default_flow_style=False)
 
     summary = [
-        f"* Source files: {len(files)}; sections: {len(plan)}; new LLM calls this run: {len(todo)} (model `{MODEL}`)",
+        f"* Source files: {len(files)}; sections: {len(plan)}; new LLM calls this run: {len(todo)} (model `{MODEL}`, through `{mode}`)",
+        f"* Files excluded by rule (never published): {', '.join(f'`{n}`' for n in skipped) or 'none present'}",
+        f"* Sections dropped by the private marker: {marked}",
         f"* Notes files written: {len(written)}",
         f"* Auto ingested unverified entries: {added}",
         f"* Sections withheld by the safety check: {len(withheld)}",
